@@ -104,10 +104,20 @@ class Store:
         return event_id
 
     def events_since(self, since_id: int, limit: int = 300) -> list[dict]:
+        """События новее `since_id` (от старых к новым). Если since_id == 0 — последние `limit` событий:
+        именно их нужно показать открывшей панель вкладке, а не самые старые записи журнала."""
+        since_id = int(since_id or 0)
         with self._lock:
-            rows = self._conn.execute(
-                "SELECT * FROM events WHERE id > ? ORDER BY id ASC LIMIT ?", (int(since_id or 0), int(limit))
-            ).fetchall()
+            if since_id <= 0:
+                rows = self._conn.execute(
+                    "SELECT * FROM events WHERE id > (SELECT COALESCE(MAX(id), 0) - ? FROM events) "
+                    "ORDER BY id ASC LIMIT ?",
+                    (int(limit), int(limit)),
+                ).fetchall()
+            else:
+                rows = self._conn.execute(
+                    "SELECT * FROM events WHERE id > ? ORDER BY id ASC LIMIT ?", (since_id, int(limit))
+                ).fetchall()
         return [self._event(r) for r in rows]
 
     def events_last(self, limit: int = 300, level: str | None = None) -> list[dict]:

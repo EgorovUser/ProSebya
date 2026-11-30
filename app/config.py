@@ -62,8 +62,15 @@ DEFAULTS = {
     "sel_auth_form": "form.auth-form",
     "sel_phone_input": "form.auth-form input[type=tel]",
     "sel_submit_button": "form.auth-form button[type=submit]",
-    "sel_code_input": "form.auth-form input[placeholder='СМС-код']",
+    # Поле кода сайт фокусирует сам, и при фокусе плейсхолдер «СМС-код» исчезает — поэтому ищем
+    # по классу обёртки и ограничению длины, а плейсхолдер — только запасной вариант.
+    "sel_code_input": (
+        "form.auth-form .code-input input, form.auth-form input[maxlength='4'], "
+        "form.auth-form input[placeholder='СМС-код']"
+    ),
     "sel_error_message": "form.auth-form .v-messages__message",
+    # Ошибки от API сайта (лимит СМС, неверный код) показываются не под полем, а всплывающим уведомлением
+    "sel_notice": ".notifications-stack .app-notification .title, .notifications-stack .app-notification .description",
     "sel_appointment_tab": ".appointment-tab",
     "sel_tabs": ".appointment-tab .date-selector .segmented-control-option",
     "sel_skip_tab_label": "Другая дата",
@@ -91,7 +98,14 @@ LIMITS = {
 URL_KEYS = {"sign_in_url", "after_login_url", "specialist_url", "panel_url", "tg_api_base"}
 TIME_KEYS = {"time_from", "time_to"}
 
-_TIME_RE = re.compile(r"^(\d{1,2}):(\d{2})$")
+# ЧЧ:ММ; секунды и доли секунды (их подставляет часовой датчик в некоторых браузерах) допустимы и отбрасываются
+_TIME_RE = re.compile(r"^(\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?$")
+
+# Прежние значения по умолчанию. Если в базе лежит ровно такое (пользователь значение не менял),
+# при загрузке молча заменяем на актуальное — иначе после обновления бот работает по устаревшему селектору.
+RETIRED_DEFAULTS = {
+    "sel_code_input": ["form.auth-form input[placeholder='СМС-код']"],
+}
 
 
 def normalize_phone(raw) -> str | None:
@@ -139,7 +153,8 @@ def coerce(key: str, value):
     text = "" if value is None else str(value).strip()
     if key in TIME_KEYS:
         m = _TIME_RE.match(text)
-        if not m or int(m.group(1)) > 23 or int(m.group(2)) > 59:
+        bad = not m or int(m.group(1)) > 23 or int(m.group(2)) > 59 or (m.group(3) is not None and int(m.group(3)) > 59)
+        if bad:
             raise ValueError("Время нужно указать в формате ЧЧ:ММ")
         return f"{int(m.group(1)):02d}:{m.group(2)}"
     if key in URL_KEYS:
@@ -174,8 +189,11 @@ def merge_settings(stored: dict | None, overrides: dict | None = None) -> dict:
     if stored:
         for key in result:
             if key in stored and stored[key] is not None:
+                value = stored[key]
+                if key in RETIRED_DEFAULTS and value in RETIRED_DEFAULTS[key]:
+                    value = copy.deepcopy(DEFAULTS[key])
                 try:
-                    result[key] = coerce(key, stored[key])
+                    result[key] = coerce(key, value)
                 except ValueError:
                     pass  # битое значение остаётся по умолчанию
     return result

@@ -182,6 +182,11 @@
   .log .e .msg { word-break: break-word; }
   .log .e details { grid-column: 1 / -1; }
   .log .e summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+  /* Фильтр проблем и режим разработчика только скрывают строки CSS-ом: узлы не пересоздаются,
+     поэтому раскрытые «подробности» не сворачиваются. */
+  .log:not(.dev) .e details { display: none; }
+  .log.problems .e:not(.warn):not(.error) { display: none; }
+  .log .empty { grid-column: 1 / -1; }
   @media (max-width: 640px) { .log .e { grid-template-columns: 56px 10px 1fr; } .log .e .step { grid-column: 3; justify-self: start; } .log .e .msg { grid-column: 3; } }
 
   /* ---------- история ---------- */
@@ -273,7 +278,7 @@
   <nav class="tabs" id="tabs">
     <button data-tab="status" class="active">Статус</button>
     <button data-tab="settings">Настройки</button>
-    <button data-tab="journal">Журнал</button>
+    <button data-tab="journal">Журнал<span class="badge" id="logBadge" hidden></span></button>
     <button data-tab="history">История</button>
   </nav>
 </header>
@@ -376,6 +381,7 @@
         </div>
       </div>
       <div class="log" id="logList"></div>
+      <div class="empty" id="logEmpty" hidden>Записей пока нет</div>
     </div>
   </section>
 
@@ -432,6 +438,9 @@
     dirty: false,
     lastEventId: 0,
     logs: [],
+    logsLoaded: false,
+    logsTriedAt: 0,
+    logGen: 0,
     logFilter: 'all',
     runs: [],
     expandedRun: null,
@@ -490,7 +499,7 @@
     ['status', 'settings', 'journal', 'history'].forEach(t => { $('#tab-' + t).hidden = t !== name; });
     if (name === 'settings' && !S.settings) loadSettings().then(renderSettings);
     if (name === 'history') loadRuns();
-    if (name === 'journal') { if (!S.logs.length) loadLogs(); renderLogs(); }
+    if (name === 'journal' && !S.logsLoaded) loadLogs();
     if (name === 'status') renderStatus();
     window.scrollTo({ top: 0 });
   }
@@ -503,7 +512,7 @@
     $('#devPanel').hidden = !S.dev;
     $('#maintCard').hidden = !S.dev || !S.settings;
     $('#dlLogBtn').hidden = !S.dev;
-    renderLogs(); renderStatus();
+    updateLogClasses(); syncLogRows(); renderStatus();
     if (S.settings) renderSettings();
   }
   $('#devToggle').addEventListener('change', () => {
@@ -603,41 +612,53 @@
 
   function renderAuth(st) {
     const box = $('#authBox');
-    if (!st.auth.need_phone && !st.auth.need_code) { box.hidden = true; box.innerHTML = ''; return; }
-    box.hidden = false;
-    if (st.auth.need_phone) {
-      box.innerHTML = `
-        <div class="card-head"><div class="ico">📱</div><h2>Боту нужен номер телефона</h2></div>
-        <p>Бот открыл сайт и не нашёл сохранённый вход. Введите номер в формате 10 цифр (например, <code>909 239-02-49</code>) — бот введёт его на сайте и запросит код из СМС.</p>
-        <form id="phoneForm"><input type="tel" id="phoneInput" placeholder="909 239-02-49" autocomplete="tel" inputmode="numeric" required><button class="btn ok" type="submit">Отправить номер</button></form>
-        <p class="timer">Бот ждёт ещё <span id="authTimer"></span>, затем проверка будет отменена и повторится по расписанию.</p>`;
-      $('#phoneForm').addEventListener('submit', async e => {
-        e.preventDefault();
-        try { await post('/api/auth/phone', { phone: $('#phoneInput').value }); toast('Номер принят, бот продолжает', 'ok'); }
-        catch (err) { toast(err.message, 'err'); }
-      });
-    } else {
-      const err = st.auth.code_error ? `<p class="err">⚠️ ${esc(st.auth.code_error)} — попытка ${st.auth.code_attempt} из ${st.auth.max_code_attempts}</p>` : '';
-      box.innerHTML = `
-        <div class="card-head"><div class="ico">🔐</div><h2>Введите код из СМС</h2></div>
-        <p>СМС отправлена на <b>${esc(st.auth.phone_masked)}</b>. Введите 4 цифры — бот впишет их на сайте, форма отправится сама.</p>
-        ${err}
-        <form id="codeForm"><input type="text" id="codeInput" class="code" placeholder="••••" maxlength="4" inputmode="numeric" autocomplete="one-time-code" pattern="\\d{4}" required><button class="btn ok" type="submit">Отправить код</button></form>
-        <p class="timer">Бот ждёт код ещё <span id="authTimer"></span></p>
-        <div class="row" style="margin-top:10px">
-          <button class="btn sm" id="resendBtn">Код не пришёл — запросить заново</button>
-          <button class="btn sm danger" id="cancelAuthBtn">Отменить проверку</button>
-        </div>`;
-      $('#codeForm').addEventListener('submit', async e => {
-        e.preventDefault();
-        try { await post('/api/auth/code', { code: $('#codeInput').value }); toast('Код принят', 'ok'); $('#codeInput').value = ''; }
-        catch (err) { toast(err.message, 'err'); }
-      });
-      $('#resendBtn').addEventListener('click', async () => { try { await post('/api/bot/restart'); toast('Проверка перезапущена — будет запрошен новый код'); } catch (err) { toast(err.message, 'err'); } });
-      $('#cancelAuthBtn').addEventListener('click', async () => { try { await post('/api/bot/stop'); toast('Проверка отменена'); } catch (err) { toast(err.message, 'err'); } });
+    const mode = st.auth.need_phone ? 'phone' : (st.auth.need_code ? 'code' : '');
+    if (!mode) { box.hidden = true; box.innerHTML = ''; delete box.dataset.mode; return; }
+    // Карточка пересобирается только при смене режима. Статус приходит каждую секунду, и если
+    // пересоздавать поле каждый раз — набранные цифры кода будут пропадать.
+    if (box.dataset.mode !== mode) {
+      box.dataset.mode = mode;
+      box.hidden = false;
+      if (mode === 'phone') {
+        box.innerHTML = `
+          <div class="card-head"><div class="ico">📱</div><h2>Боту нужен номер телефона</h2></div>
+          <p>Бот открыл сайт и не нашёл сохранённый вход. Введите номер в формате 10 цифр (например, <code>909 239-02-49</code>) — бот введёт его на сайте и запросит код из СМС.</p>
+          <form id="phoneForm"><input type="tel" id="phoneInput" placeholder="909 239-02-49" autocomplete="tel" inputmode="numeric" required><button class="btn ok" type="submit">Отправить номер</button></form>
+          <p class="timer">Бот ждёт ещё <span id="authTimer"></span>, затем проверка будет отменена и повторится по расписанию.</p>`;
+        $('#phoneForm').addEventListener('submit', async e => {
+          e.preventDefault();
+          try { await post('/api/auth/phone', { phone: $('#phoneInput').value }); toast('Номер принят, бот продолжает', 'ok'); }
+          catch (err) { toast(err.message, 'err'); }
+        });
+      } else {
+        box.innerHTML = `
+          <div class="card-head"><div class="ico">🔐</div><h2>Введите код из СМС</h2></div>
+          <p>СМС отправлена на <b id="authPhone"></b>. Введите 4 цифры — бот впишет их на сайте, форма отправится сама.</p>
+          <p class="err" id="codeErr" hidden></p>
+          <form id="codeForm"><input type="text" id="codeInput" class="code" placeholder="••••" maxlength="4" inputmode="numeric" autocomplete="one-time-code" pattern="\\d{4}" required><button class="btn ok" type="submit">Отправить код</button></form>
+          <p class="timer">Бот ждёт код ещё <span id="authTimer"></span></p>
+          <div class="row" style="margin-top:10px">
+            <button class="btn sm" id="resendBtn">Код не пришёл — запросить заново</button>
+            <button class="btn sm danger" id="cancelAuthBtn">Отменить проверку</button>
+          </div>`;
+        $('#codeForm').addEventListener('submit', async e => {
+          e.preventDefault();
+          try { await post('/api/auth/code', { code: $('#codeInput').value }); toast('Код принят', 'ok'); $('#codeInput').value = ''; }
+          catch (err) { toast(err.message, 'err'); }
+        });
+        $('#resendBtn').addEventListener('click', async () => { try { await post('/api/bot/restart'); toast('Проверка перезапущена — будет запрошен новый код'); } catch (err) { toast(err.message, 'err'); } });
+        $('#cancelAuthBtn').addEventListener('click', async () => { try { await post('/api/bot/stop'); toast('Проверка отменена'); } catch (err) { toast(err.message, 'err'); } });
+      }
+      const inp = $('#phoneInput') || $('#codeInput');
+      if (inp && document.activeElement !== inp) { try { inp.focus({ preventScroll: true }); } catch (e) { /* ignore */ } }
     }
-    const inp = $('#phoneInput') || $('#codeInput');
-    if (inp && document.activeElement !== inp) { try { inp.focus({ preventScroll: true }); } catch (e) { /* ignore */ } }
+    if (mode === 'code') {
+      // обновляем только тексты, поле ввода не трогаем
+      $('#authPhone').textContent = st.auth.phone_masked;
+      const err = $('#codeErr');
+      if (st.auth.code_error) { err.hidden = false; err.textContent = `⚠️ ${st.auth.code_error} — попытка ${st.auth.code_attempt} из ${st.auth.max_code_attempts}`; }
+      else err.hidden = true;
+    }
     tickAuthTimer();
   }
   function tickAuthTimer() {
@@ -715,6 +736,7 @@
     { id: 'dev2', dev: true, icon: '🧬', title: 'Селекторы страниц', desc: 'Если сайт изменит вёрстку — поправьте селекторы здесь, без пересборки. Проверить их можно по скриншотам в статусе.', fields: [
       { k: 'sel_auth_form', label: 'Форма входа' }, { k: 'sel_phone_input', label: 'Поле телефона' }, { k: 'sel_submit_button', label: 'Кнопка «Получить код по СМС»' },
       { k: 'sel_code_input', label: 'Поле кода из СМС' }, { k: 'sel_error_message', label: 'Текст ошибки под полем' },
+      { k: 'sel_notice', label: 'Всплывающее уведомление сайта', help: 'Сайт показывает ошибки отправки кода не под полем, а уведомлением — бот берёт текст оттуда', wide: true },
       { k: 'sel_appointment_tab', label: 'Блок записи специалиста' }, { k: 'sel_tabs', label: 'Вкладки дат' }, { k: 'sel_skip_tab_label', label: 'Вкладку с этой подписью пропускаем', help: '«Другая дата» открывает календарь — бот её не трогает' },
       { k: 'sel_date_title', label: 'Заголовок выбранной даты' }, { k: 'sel_empty_state', label: 'Блок «Нет свободных мест»' }, { k: 'sel_slots_grid', label: 'Сетка окошек' },
       { k: 'sel_slot_group', label: 'Группа (Утро / День / Вечер)' }, { k: 'sel_group_title', label: 'Название группы' }, { k: 'sel_slot_button', label: 'Кнопка времени' },
@@ -743,7 +765,9 @@
       const type = f.type || 'text';
       const unit = f.unit ? `<span class="unit">${esc(f.unit)}</span>` : '';
       const eye = type === 'password' ? `<button type="button" class="eye" data-eye="${f.k}" title="Показать/скрыть">👁</button>` : '';
-      const inner = `<div class="inline"><div class="pw" style="flex:1;display:${eye ? 'block' : 'contents'}"><input type="${type}" data-k="${f.k}" value="${esc(v)}" placeholder="${esc(f.ph || '')}" ${f.min !== undefined ? `min="${f.min}"` : ''} step="1">${eye}</div>${unit}${reset}</div>`;
+      // step=1 у времени включает в часовике секунды («08:00:00») — времени шаг не нужен
+      const step = type === 'number' ? ' step="1"' : (type === 'time' ? ' step="60"' : '');
+      const inner = `<div class="inline"><div class="pw" style="flex:1;display:${eye ? 'block' : 'contents'}"><input type="${type}" data-k="${f.k}" value="${esc(v)}" placeholder="${esc(f.ph || '')}" ${f.min !== undefined ? `min="${f.min}"` : ''}${step}>${eye}</div>${unit}${reset}</div>`;
       input = inner;
     }
     const wide = f.wide ? 'grid-column: 1 / -1;' : '';
@@ -810,6 +834,7 @@
     try {
       const d = await api('/api/settings', { method: 'POST', body: JSON.stringify(collect()) });
       S.settings = d.settings; unmarkDirty();
+      fill(d.settings);  // показываем сохранённые значения: сервер приводит их к нормальному виду («08:00:00» → «08:00»)
       if (!silent) toast('Настройки сохранены', 'ok');
       return true;
     } catch (err) { toast(err.message, 'err'); return false; }
@@ -838,31 +863,68 @@
   }
 
   // ---------- журнал ----------
-  function loadLogs() { return api('/api/logs?limit=300').then(d => { S.logs = d.events; if (d.events.length) S.lastEventId = Math.max(S.lastEventId, d.events[d.events.length - 1].id); renderLogs(); }).catch(() => {}); }
+  // Список не перерисовывается: новые события дописываются сверху, а уже созданные строки
+  // остаются на месте — раскрытые «подробности» не сворачиваются, прокрутка не сбивается.
+  // Полная пересборка бывает только при загрузке журнала, очистке и смене режима разработчика.
+  const LOG_DOM_ROWS = 600;  // сколько строк держим в DOM (в памяти — до 1500, для скачивания)
+  function logRow(e) {
+    const row = document.createElement('div');
+    row.className = `e ${e.level}`;
+    row.dataset.id = e.id;
+    row.innerHTML = `
+      <span class="ts">${fmtTime(e.ts)}</span><span class="lv"></span><span class="step">${esc(e.step)}</span><span class="msg">${esc(e.message)}</span>
+      ${e.details ? `<details><summary>подробности</summary><pre>${esc(JSON.stringify(e.details, null, 2))}</pre></details>` : ''}`;
+    return row;
+  }
+  function updateLogClasses() {
+    const list = $('#logList');
+    list.classList.toggle('dev', S.dev);
+    list.classList.toggle('problems', S.logFilter === 'problems');
+  }
+  function syncLogRows() {
+    const list = $('#logList');
+    const topId = list.firstElementChild ? Number(list.firstElementChild.dataset.id) : 0;
+    const fresh = S.logs.filter(e => e.id > topId);
+    if (fresh.length) {
+      const frag = document.createDocumentFragment();
+      for (let i = fresh.length - 1; i >= 0; i--) frag.appendChild(logRow(fresh[i]));  // свежие — сверху
+      list.prepend(frag);
+    }
+    while (list.children.length > LOG_DOM_ROWS) list.lastElementChild.remove();
+    const empty = $('#logEmpty');
+    const shown = S.logFilter === 'all' ? list.children.length : list.querySelectorAll('.e.warn, .e.error').length;
+    empty.hidden = shown > 0;
+    empty.textContent = S.logFilter === 'all' ? 'Записей пока нет' : 'Проблем нет';
+    const badge = $('#logBadge');
+    const errors = S.logs.filter(e => e.level === 'error').length;
+    badge.textContent = errors; badge.hidden = !errors;
+  }
+  function renderLogs() { $('#logList').innerHTML = ''; syncLogRows(); }
+  function loadLogs() {
+    const gen = S.logGen;
+    S.logsTriedAt = Date.now();
+    return api('/api/logs?limit=300').then(d => {
+      if (gen !== S.logGen) return;  // журнал очистили, пока шёл запрос
+      const events = d.events || [];
+      const known = new Set(events.map(e => e.id));
+      S.logs = events.concat(S.logs.filter(e => !known.has(e.id))).sort((a, b) => a.id - b.id);
+      if (S.logs.length) S.lastEventId = Math.max(S.lastEventId, S.logs[S.logs.length - 1].id);
+      S.logsLoaded = true;
+      renderLogs();
+    }).catch(() => {});
+  }
   function appendLogs(events) {
     if (!events.length) return;
     const maxKnown = S.logs.length ? S.logs[S.logs.length - 1].id : 0;
     events.filter(e => e.id > maxKnown).forEach(e => S.logs.push(e));
     if (S.logs.length > 1500) S.logs.splice(0, S.logs.length - 1500);
-    if (S.tab === 'journal') renderLogs();
-    else { const n = S.logs.filter(e => e.level === 'error').length; const badge = n ? ` <span class="badge">${n}</span>` : ''; const b = $('#tabs button[data-tab="journal"]'); if (b && !b.innerHTML.includes('badge')) b.innerHTML = 'Журнал' + badge; }
-  }
-  function renderLogs() {
-    const list = $('#logList');
-    const f = S.logFilter;
-    const items = S.logs.filter(e => f === 'all' || e.level === 'warn' || e.level === 'error');
-    const last = [...items].reverse();
-    list.innerHTML = last.length ? last.map(e => `
-      <div class="e ${e.level}">
-        <span class="ts">${fmtTime(e.ts)}</span><span class="lv"></span><span class="step">${esc(e.step)}</span><span class="msg">${esc(e.message)}</span>
-        ${S.dev && e.details ? `<details><summary>подробности</summary><pre>${esc(JSON.stringify(e.details, null, 2))}</pre></details>` : ''}
-      </div>`).join('') : '<div class="empty">Записей пока нет</div>';
+    syncLogRows();
   }
   $('#tab-journal').addEventListener('click', e => {
     const b = e.target.closest('[data-filter]'); if (!b) return;
     S.logFilter = b.dataset.filter;
     $$('.filters [data-filter]').forEach(x => x.classList.toggle('on', x === b));
-    renderLogs();
+    updateLogClasses(); syncLogRows();  // фильтр скрывает строки CSS-ом, узлы не пересоздаются
   });
   $('#dlLogBtn').addEventListener('click', () => {
     const text = S.logs.map(e => `${new Date(e.ts * 1000).toISOString()} [${e.level}] ${e.step}: ${e.message}${e.details ? '\n    ' + JSON.stringify(e.details) : ''}`).join('\n');
@@ -912,7 +974,14 @@
     if (!confirmAction('Выйти с сайта? Бот удалит сохранённый вход и при следующей проверке попросит телефон и код заново.')) return;
     try { await post('/api/session/reset'); toast('Сессия сброшена', 'ok'); } catch (err) { toast(err.message, 'err'); }
   }
-  async function clearLog() { if (!confirmAction('Очистить журнал действий?')) return; try { await post('/api/logs/clear'); S.logs = []; renderLogs(); toast('Журнал очищен'); } catch (err) { toast(err.message, 'err'); } }
+  async function clearLog() {
+    if (!confirmAction('Очистить журнал действий?')) return;
+    S.logGen++;  // ответы опроса, ушедшие до очистки, больше не примутся — не воскресят старые строки
+    try {
+      await post('/api/logs/clear');
+      S.logGen++; S.logs = []; S.lastEventId = 0; renderLogs(); toast('Журнал очищен');
+    } catch (err) { toast(err.message, 'err'); }
+  }
   async function clearSent() { if (!confirmAction('Забыть список отправленных окошек? Бот сможет прислать их заново.')) return; try { await post('/api/slots_sent/clear'); toast('Список очищен', 'ok'); loadSentCount(); } catch (err) { toast(err.message, 'err'); } }
   async function loadSentCount() { try { const d = await api('/api/slots_sent'); S.sentCount = (d.items || []).length; } catch (e) { /* ignore */ } }
   async function shotNow() { try { const d = await post('/api/screenshot'); toast('Скриншот готов', 'ok'); } catch (err) { toast(err.message, 'err'); } }
@@ -920,15 +989,17 @@
 
   // ---------- опрос ----------
   async function poll() {
+    const gen = S.logGen;
     try {
       const d = await api(`/api/status?since=${S.lastEventId}`);
       S.online = true; S.status = d;
-      if (d.logs && d.logs.length) S.lastEventId = d.logs[d.logs.length - 1].id;
       hideLogin();
-      appendLogs(d.logs || []);
-      if (S.tab === 'status') renderStatus();
-      else if (S.tab === 'journal') { renderLogs(); }
-      else { renderStatus(); }
+      if (gen === S.logGen) {
+        if (d.logs && d.logs.length) S.lastEventId = d.logs[d.logs.length - 1].id;
+        appendLogs(d.logs || []);  // журнал: только дописываем новые строки, существующие не трогаем
+        if (!S.logsLoaded && Date.now() - S.logsTriedAt > 10000) loadLogs();
+      }
+      if (S.tab !== 'journal') renderStatus();
     } catch (err) {
       if (String(err.message).includes('Требуется вход')) S.online = true; else { S.online = false; const p = $('#statePill'); p.className = 'pill offline'; p.textContent = 'Нет связи с панелью'; }
     } finally { setTimeout(poll, 1000); }

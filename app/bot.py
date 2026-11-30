@@ -557,8 +557,10 @@ class BotManager:
     async def _handle_error(self, run_id: int, index, exc: Exception) -> None:
         failed_index = self._finish_steps(index if index is not None and self.steps[index]["status"] == "active" else None)
         error = str(exc) or exc.__class__.__name__
+        details = {"type": exc.__class__.__name__, "trace": traceback.format_exc()}
+        details.update(getattr(exc, "details", None) or {})  # например, ответ API сайта из BrowserError
         self.log("error", self.steps[failed_index]["name"] if failed_index is not None else "Проверка",
-                 f"Ошибка: {error}", {"type": exc.__class__.__name__, "trace": traceback.format_exc()})
+                 f"Ошибка: {error}", details)
         await self._shot("error")
         self.store.run_finish(run_id, "error", error=error)
         self.last_run = self.store.run_get(run_id)

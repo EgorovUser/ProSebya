@@ -13,7 +13,11 @@ from .slots import now_local, resolve_date, weekday_name
 
 
 class BrowserError(Exception):
-    """Сбой взаимодействия с сайтом."""
+    """Сбой взаимодействия с сайтом. В `details` — дополнительные данные для журнала (ответ API, адрес)."""
+
+    def __init__(self, message: str, details: dict | None = None):
+        super().__init__(message)
+        self.details = details or {}
 
 
 class NotAuthorized(BrowserError):
@@ -43,13 +47,80 @@ async def _visible(page, selector: str) -> bool:
         return False
 
 
+async def _texts(page, selector: str) -> list[str]:
+    """Тексты видимых элементов по селектору (скрытые заглушки вроде «Номер обязателен» не считаются)."""
+    selector = (selector or "").strip()
+    if not selector:
+        return []
+    out: list[str] = []
+    try:
+        for loc in await page.locator(selector).all():
+            try:
+                if await loc.is_visible():
+                    text = (await loc.inner_text()).strip()
+                    if text:
+                        out.append(text)
+            except Exception:  # noqa: BLE001 — страница перерисовывается
+                continue
+    except Exception:  # noqa: BLE001
+        return out
+    return out
+
+
 async def _error_text(page, settings: dict) -> str:
     """Текст ошибки под полем формы (например, «Номер телефона обязателен»)."""
-    try:
-        texts = await page.locator(settings["sel_error_message"]).all_inner_texts()
-    except Exception:  # noqa: BLE001
-        return ""
-    return ". ".join(t.strip() for t in texts if t.strip())
+    return ". ".join(await _texts(page, settings["sel_error_message"]))
+
+
+async def _site_reason(page, settings: dict, api: dict | None, step: str, notices=()) -> str:
+    """Чем сайт объяснил отказ: всплывающее уведомление, текст под полем или ответ API.
+
+    Сайт показывает ошибки API (лимит СМС, неверный код) не под полем, а уведомлением,
+    поэтому смотрим везде и объединяем.
+    """
+    found = [t for t in notices] or await _texts(page, settings.get("sel_notice"))
+    if not found:
+        err = await _error_text(page, settings)
+        found = [err] if err else []
+    entry = (api or {}).get(step)
+    if entry and entry.get("status", 200) >= 400:
+        msg = next((entry[k] for k in ("statusMessage", "message", "detail", "title") if entry.get(k)), "")
+        if msg and any(msg in t for t in found):
+            msg = ""  # этот текст уже приведён из уведомления
+        found.append(f"API сайта: HTTP {entry['status']}" + (f", «{msg}»" if msg else ""))
+    return "; ".join(found)
+
+
+# Адреса API сайта про СМС: отправка номера и подтверждение кода. Нужны только для диагностики ошибок.
+SMS_API_MARKERS = ("/Auth/sms",)
+_API_TEXT_KEYS = ("statusMessage", "message", "detail", "title", "error")
+
+
+def _watch_sms_api(page):
+    """Подписывается на ответы API сайта про СМС. Возвращает (накопленные ответы, функция отписки)."""
+    found: dict[str, dict] = {}
+
+    def on_response(resp):
+        if resp.request.method != "POST" or not any(m in resp.url for m in SMS_API_MARKERS):
+            return
+        name = resp.url.rsplit("/", 1)[-1]
+        entry = found.setdefault(name, {"url": resp.url, "status": resp.status})
+        entry["status"] = resp.status
+
+        async def read():
+            try:
+                data = await resp.json()
+            except Exception:  # noqa: BLE001
+                return
+            if isinstance(data, dict):
+                for key in _API_TEXT_KEYS:
+                    if data.get(key):
+                        entry[key] = str(data[key])[:300]
+
+        asyncio.ensure_future(read())
+
+    page.on("response", on_response)
+    return found, lambda: page.remove_listener("response", on_response)
 
 
 # ---------- состояние страницы входа ----------
@@ -107,17 +178,72 @@ async def enter_phone(page, settings: dict, phone: str, log) -> None:
     log("info", "Нажимаем «Получить код по СМС»")
 
 
-async def enter_code(page, settings: dict, code: str, log) -> str:
+async def _phone_busy(page, settings: dict) -> bool:
+    """Сайт в данный момент отправляет номер: на время запроса к API поле телефона выключено."""
+    try:
+        return bool(await page.locator(settings["sel_phone_input"]).first.is_disabled(timeout=1500))
+    except Exception:  # noqa: BLE001 — поле уже исчезло (форма сменяется)
+        return False
+
+
+async def wait_code_form(page, settings: dict, log, api: dict | None = None, shot=None) -> str:
+    """После «Получить код по СМС» ждёт, пока сайт покажет поле кода. Возвращает 'code' или 'authorized'.
+
+    Сайт сначала отправляет номер в свой API (это секунда-две), и только потом с анимацией заменяет форму,
+    поэтому сразу после клика на странице всё ещё поле телефона — это не ошибка.
+    """
+    wait_started = time.monotonic()
+    deadline = wait_started + settings["page_timeout_sec"]
+    notice_since = None
+    notices: set[str] = set()
+    refused = False
+    while time.monotonic() < deadline:
+        state = await auth_state(page, settings)
+        if state in ("code", "authorized"):
+            if notices:
+                log("warn", "Сайт показал уведомление при отправке кода", {"notices": sorted(notices)})
+            return state
+        notices.update(await _texts(page, settings.get("sel_notice")))
+        # Уведомление + поле снова включено (запрос к API завершён) + форма не сменилась — так сайт
+        # сообщает, что код не отправлен (например, лимит СМС). Даём 2 с и выходим, не ждём таймаут.
+        if notices and not await _phone_busy(page, settings):
+            notice_since = notice_since or time.monotonic()
+            if time.monotonic() - notice_since >= 2:
+                refused = True
+                break
+        else:
+            notice_since = None
+        await page.wait_for_timeout(250)
+
+    reason = await _site_reason(page, settings, api, "sms", notices)
+    if shot:
+        await shot("code_form_missing")
+    head = "Сайт не отправил код из СМС" if refused else f"Сайт не показал поле кода за {settings['page_timeout_sec']} с"
+    raise BrowserError(
+        head + (f": {reason}" if reason else ""),
+        {"url": page.url, "waited_sec": round(time.monotonic() - wait_started, 1), "api": dict(api or {})},
+    )
+
+
+async def enter_code(page, settings: dict, code: str, log, api: dict | None = None) -> str:
     """Вводит код. Форма отправляет его сама. Возвращает 'ok' или текст причины отказа."""
-    inp = page.locator(settings["sel_code_input"])
+    if await auth_state(page, settings) == "authorized":
+        return "ok"  # сайт уже авторизовал (например, предыдущим кодом, пока мы ждали нового)
+    inp = page.locator(settings["sel_code_input"]).first
     await inp.wait_for(state="visible", timeout=_ms(settings))
     await inp.click()
     if await inp.input_value():
         await inp.fill("")
     await inp.press_sequentially(code, delay=120)
     log("info", "Вводим код из СМС", {"code": code})
+    # Сайт очищает поле, когда договорил с API, — и при верном, и при неверном коде. При неверном он показывает
+    # уведомление (а API отвечает ошибкой), при верном — молча забирает профиль и переходит на главную: поле всё
+    # это время пустое и включённое. Поэтому «пусто и включено» считаем отказом только вместе с объяснением сайта
+    # (уведомление или ошибка API), а без него — лишь когда пусто держится долго: возможно, сайт просто медленно логинит.
     started = time.monotonic()
-    while time.monotonic() - started < 20:
+    empty_since = None
+    notices: set[str] = set()
+    while time.monotonic() - started < max(25, settings["page_timeout_sec"]):
         state = await auth_state(page, settings)
         if state == "authorized":
             await page.wait_for_load_state("domcontentloaded")
@@ -125,17 +251,26 @@ async def enter_code(page, settings: dict, code: str, log) -> str:
         if state == "phone":
             return "Сайт снова просит номер телефона"
         if state == "code":
-            value = await inp.input_value()
-            if value == "" and time.monotonic() - started > 1.5:
-                # форма очистилась — даём сайту секунду на случай медленного ответа и перепроверяем
-                await page.wait_for_timeout(2000)
+            notices.update(await _texts(page, settings.get("sel_notice")))
+            try:
+                value = await inp.input_value(timeout=1500)
+                busy = bool(await inp.is_disabled(timeout=1500))
+            except Exception:  # noqa: BLE001 — форма уже исчезла, сайт переходит дальше
+                await page.wait_for_timeout(300)
+                continue
+            api_failed = (api or {}).get("smsConfirm", {}).get("status", 200) >= 400
+            if value != "" or busy:
+                empty_since = None
+            elif empty_since is None:
+                empty_since = time.monotonic()
+            elif time.monotonic() - empty_since >= (1.5 if notices or api_failed else 8):
                 if await auth_state(page, settings) == "authorized":
                     return "ok"
-                msg = await _error_text(page, settings)
-                return "Код не подошёл" + (f": {msg}" if msg else "")
+                reason = await _site_reason(page, settings, api, "smsConfirm", notices)
+                return "Код не подошёл" + (f": {reason}" if reason else "")
         await page.wait_for_timeout(300)
-    msg = await _error_text(page, settings)
-    return "Сайт не ответил на ввод кода" + (f": {msg}" if msg else "")
+    reason = await _site_reason(page, settings, api, "smsConfirm", notices)
+    return "Сайт не ответил на ввод кода" + (f": {reason}" if reason else "")
 
 
 async def open_sign_in(page, settings: dict, log, shot) -> str:
@@ -160,38 +295,41 @@ async def complete_login(page, settings: dict, state: str, log, ask_phone, ask_c
     if state == "authorized":
         return "session"
 
-    phone = config.normalize_phone(settings["phone"])
-    if state == "phone":
-        if not phone:
-            phone = await ask_phone()
-        await enter_phone(page, settings, phone, log)
-        state = await wait_auth_state(page, settings, log)
-        if state == "authorized":
-            log("ok", "Сайт сразу авторизовал без кода", {"url": page.url})
-            return "phone+code"
-        if state != "code":
-            raise BrowserError(f"Сайт не перешёл к вводу кода. {await _error_text(page, settings)}")
-
-    await shot("code_form")
-    attempts = 0
-    last_error = ""
-    while True:
-        code = await ask_code(attempts + 1, last_error)
-        outcome = await enter_code(page, settings, code, log)
-        if outcome == "ok":
-            break
-        attempts += 1
-        last_error = outcome
-        await shot(f"code_failed_{attempts}")
-        if attempts >= settings["max_code_attempts"]:
-            raise BrowserError(f"Код из СМС не подошёл с {attempts} попыток. {outcome}")
-        if outcome.startswith("Сайт снова просит номер") and phone:
-            log("warn", "Сайт вернул к вводу номера — вводим номер заново")
+    api, stop_watch = _watch_sms_api(page)
+    try:
+        phone = config.normalize_phone(settings["phone"])
+        if state == "phone":
+            if not phone:
+                phone = await ask_phone()
             await enter_phone(page, settings, phone, log)
-            await wait_auth_state(page, settings, log)
-    log("ok", "Авторизация выполнена", {"url": page.url})
-    await shot("authorized")
-    return "phone+code"
+            state = await wait_code_form(page, settings, log, api, shot)
+            if state == "authorized":
+                log("ok", "Сайт сразу авторизовал без кода", {"url": page.url})
+                return "phone+code"
+            log("ok", "Сайт принял номер — ждём код из СМС", {"url": page.url})
+
+        await shot("code_form")
+        attempts = 0
+        last_error = ""
+        while True:
+            code = await ask_code(attempts + 1, last_error)
+            outcome = await enter_code(page, settings, code, log, api)
+            if outcome == "ok":
+                break
+            attempts += 1
+            last_error = outcome
+            await shot(f"code_failed_{attempts}")
+            if attempts >= settings["max_code_attempts"]:
+                raise BrowserError(f"Код из СМС не подошёл с {attempts} попыток. {outcome}")
+            if outcome.startswith("Сайт снова просит номер") and phone:
+                log("warn", "Сайт вернул к вводу номера — вводим номер заново")
+                await enter_phone(page, settings, phone, log)
+                await wait_code_form(page, settings, log, api, shot)
+        log("ok", "Авторизация выполнена", {"url": page.url})
+        await shot("authorized")
+        return "phone+code"
+    finally:
+        stop_watch()
 
 
 # ---------- страница специалиста ----------
