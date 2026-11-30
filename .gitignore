@@ -1,0 +1,13 @@
+# Секреты и данные сервера — не в репозиторий
+.env
+data/
+
+# Служебное
+__pycache__/
+*.pyc
+*.log
+
+# Системные файлы Windows / macOS
+.DS_Store
+Thumbs.db
+desktop.ini

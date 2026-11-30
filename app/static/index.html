@@ -1,0 +1,944 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Бот записи — панель управления</title>
+<style>
+  :root {
+    --bg: #f3f5fa; --card: #ffffff; --text: #172033; --muted: #64748b; --border: #e3e8f0;
+    --accent: #2f5bea; --accent-soft: #e8eefc; --ok: #16a34a; --ok-soft: #e7f6ec;
+    --warn: #d97706; --warn-soft: #fff4e0; --err: #dc2626; --err-soft: #fdecec;
+    --radius: 16px; --shadow: 0 1px 2px rgba(16,24,40,.04), 0 6px 20px rgba(16,24,40,.06);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", "PingFang SC", "Microsoft YaHei", sans-serif; }
+  h1, h2, h3 { margin: 0; line-height: 1.25; }
+  p { margin: 0; }
+  button, input, textarea, select { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  a { color: var(--accent); }
+  code { background: #eef2f7; border-radius: 6px; padding: 1px 6px; font-size: 13px; }
+  pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-size: 12.5px; background: #0f172a; color: #e2e8f0; padding: 12px; border-radius: 10px; max-height: 420px; overflow: auto; }
+  [hidden] { display: none !important; }
+
+  /* ---------- шапка ---------- */
+  .topbar { position: sticky; top: 0; z-index: 20; background: rgba(255,255,255,.92); backdrop-filter: blur(8px); border-bottom: 1px solid var(--border); }
+  .topbar-in { max-width: 1120px; margin: 0 auto; padding: 10px 16px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .brand { display: flex; align-items: center; gap: 12px; flex: 1 1 auto; min-width: 220px; }
+  .logo { width: 40px; height: 40px; border-radius: 12px; background: linear-gradient(135deg, #4f7cff, #2f5bea); display: grid; place-items: center; font-size: 20px; color: #fff; }
+  .brand h1 { font-size: 17px; font-weight: 700; }
+  .brand .sub { font-size: 12.5px; color: var(--muted); }
+  .topbar-right { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  .pill { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px; font-weight: 600; font-size: 13.5px; background: #e9edf3; color: #475569; white-space: nowrap; }
+  .pill::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: #94a3b8; }
+  .pill.idle { background: var(--accent-soft); color: var(--accent); } .pill.idle::before { background: var(--accent); }
+  .pill.running { background: var(--accent-soft); color: var(--accent); } .pill.running::before { background: var(--accent); animation: pulse 1s infinite; }
+  .pill.need { background: var(--warn-soft); color: var(--warn); } .pill.need::before { background: var(--warn); animation: pulse 1s infinite; }
+  .pill.error { background: var(--err-soft); color: var(--err); } .pill.error::before { background: var(--err); }
+  .pill.offline { background: var(--err-soft); color: var(--err); } .pill.offline::before { background: var(--err); }
+  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .35; } }
+
+  .switch { display: inline-flex; align-items: center; gap: 10px; cursor: pointer; user-select: none; font-weight: 600; }
+  .switch input { position: absolute; opacity: 0; pointer-events: none; }
+  .switch .track { width: 46px; height: 26px; border-radius: 999px; background: #cbd5e1; position: relative; transition: background .2s; flex: none; }
+  .switch .track::after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.25); transition: left .2s; }
+  .switch input:checked + .track { background: var(--ok); }
+  .switch input:checked + .track::after { left: 23px; }
+  .switch input:disabled + .track { opacity: .5; }
+  .switch.small { font-size: 13.5px; font-weight: 500; color: var(--muted); }
+  .switch.small .track { width: 38px; height: 22px; } .switch.small .track::after { width: 16px; height: 16px; } .switch.small input:checked + .track::after { left: 19px; }
+
+  /* ---------- вкладки ---------- */
+  .tabs { max-width: 1120px; margin: 0 auto; padding: 0 16px; display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; }
+  .tabs button { background: none; border: 0; padding: 12px 14px; font-weight: 600; color: var(--muted); border-bottom: 2px solid transparent; white-space: nowrap; }
+  .tabs button.active { color: var(--accent); border-color: var(--accent); }
+  .tabs .badge { margin-left: 6px; background: var(--err); color: #fff; border-radius: 999px; font-size: 11px; padding: 1px 6px; }
+  html { scroll-padding-top: 112px; }
+  .card, h3 { scroll-margin-top: 112px; }
+
+  main { max-width: 1120px; margin: 0 auto; padding: 18px 16px 90px; }
+  .grid { display: grid; gap: 16px; }
+  .grid-2 { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); }
+  .grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  @media (max-width: 860px) { .grid-2, .grid-3 { grid-template-columns: minmax(0, 1fr); } }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); padding: 18px; margin-bottom: 16px; }
+  .card.accent { border-color: #f3c77b; background: linear-gradient(180deg, #fff8ea, #fff); }
+  .card.danger { border-color: #f1b0b0; }
+  .card-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
+  .card-head h2 { font-size: 16.5px; }
+  .card-head .ico { width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; background: var(--accent-soft); font-size: 16px; }
+  .card-head .desc { width: 100%; color: var(--muted); font-size: 13.5px; margin-top: -4px; }
+  .card-head .spacer { flex: 1; }
+  .muted { color: var(--muted); }
+  .small { font-size: 13px; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .between { justify-content: space-between; }
+
+  .btn { border: 1px solid var(--border); background: #fff; border-radius: 10px; padding: 9px 14px; font-weight: 600; display: inline-flex; align-items: center; gap: 7px; transition: background .15s, transform .05s; }
+  .btn:hover { background: #f6f8fb; } .btn:active { transform: translateY(1px); }
+  .btn:disabled { opacity: .55; cursor: not-allowed; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; } .btn.primary:hover { background: #2449c9; }
+  .btn.ok { background: var(--ok); border-color: var(--ok); color: #fff; } .btn.ok:hover { background: #12813a; }
+  .btn.danger { color: var(--err); border-color: #f1b0b0; } .btn.danger:hover { background: var(--err-soft); }
+  .btn.sm { padding: 6px 10px; font-size: 13px; border-radius: 8px; }
+  .btn.link { border: 0; background: none; color: var(--accent); padding: 4px 6px; }
+
+  /* ---------- статус ---------- */
+  .state-line { display: flex; gap: 14px; align-items: flex-start; }
+  .state-ico { width: 52px; height: 52px; border-radius: 14px; display: grid; place-items: center; font-size: 26px; background: var(--accent-soft); flex: none; }
+  .state-title { font-size: 21px; font-weight: 700; letter-spacing: -.01em; }
+  .state-sub { color: var(--muted); margin-top: 2px; }
+  .steps { list-style: none; padding: 0; margin: 16px 0 0; display: grid; gap: 6px; }
+  .steps li { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 10px; background: #f7f9fc; font-size: 14px; }
+  .steps li .dot { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 700; background: #e2e8f0; color: #64748b; flex: none; }
+  .steps li.active { background: var(--accent-soft); } .steps li.active .dot { background: var(--accent); color: #fff; animation: pulse 1s infinite; }
+  .steps li.done .dot { background: var(--ok); color: #fff; }
+  .steps li.failed { background: var(--err-soft); } .steps li.failed .dot { background: var(--err); color: #fff; }
+  .steps li.cancelled .dot { background: var(--warn); color: #fff; }
+  .steps li.skipped { opacity: .55; }
+  .steps li .t { margin-left: auto; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .controls { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); }
+
+  .kv { display: grid; gap: 10px; }
+  .kv .item { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; border-bottom: 1px dashed var(--border); padding-bottom: 8px; }
+  .kv .item:last-child { border-bottom: 0; padding-bottom: 0; }
+  .kv .k { color: var(--muted); font-size: 13.5px; }
+  .kv .v { font-weight: 600; text-align: right; word-break: break-word; }
+  .kv .v.ok { color: var(--ok); } .kv .v.warn { color: var(--warn); } .kv .v.err { color: var(--err); }
+  .stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+  .stat { background: #f7f9fc; border-radius: 12px; padding: 10px 12px; }
+  .stat .n { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .stat .l { color: var(--muted); font-size: 12.5px; }
+
+  .banner { display: flex; gap: 12px; align-items: center; padding: 12px 14px; border-radius: 12px; margin-bottom: 16px; background: var(--warn-soft); border: 1px solid #f3c77b; }
+  .banner.info { background: var(--accent-soft); border-color: #c7d4f7; }
+  .banner .ico { font-size: 22px; }
+  .banner .txt { flex: 1; min-width: 200px; }
+
+  .auth-box input { width: 100%; padding: 12px 14px; border: 1.5px solid var(--border); border-radius: 12px; font-size: 18px; letter-spacing: .04em; background: #fff; }
+  .auth-box input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .auth-box .code { letter-spacing: .5em; text-indent: .5em; font-size: 24px; text-align: center; font-variant-numeric: tabular-nums; flex: 0 1 200px; min-width: 0; }
+  .auth-box form { display: flex; gap: 10px; margin-top: 12px; flex-wrap: wrap; }
+  .auth-box form input { flex: 1 1 200px; max-width: 340px; min-width: 0; }
+  .auth-box form .btn { flex: 0 0 auto; }
+  @media (max-width: 480px) { .auth-box .code { flex: 0 1 150px; } .auth-box form .btn { flex: 1 1 auto; justify-content: center; } }
+  .auth-box .err { color: var(--err); font-weight: 600; margin-top: 8px; }
+  .auth-box .timer { color: var(--warn); font-weight: 600; margin-top: 8px; font-variant-numeric: tabular-nums; }
+
+  .slots { display: grid; gap: 10px; }
+  .slot-day { border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; }
+  .slot-day h4 { margin: 0 0 8px; font-size: 14.5px; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+  .slot-day h4 .rel { color: var(--muted); font-weight: 500; font-size: 13px; }
+  .chips { display: flex; gap: 8px; flex-wrap: wrap; }
+  .chip { display: inline-flex; align-items: center; gap: 8px; padding: 6px 11px; border-radius: 999px; background: var(--ok-soft); color: #166534; font-weight: 600; font-size: 13.5px; }
+  .chip .g { color: var(--muted); font-weight: 500; }
+
+  /* ---------- настройки ---------- */
+  .field { display: grid; gap: 6px; margin-bottom: 14px; align-content: start; }
+  .field > label { font-weight: 600; font-size: 14px; }
+  .field .switch { font-size: 14px; color: var(--text); min-height: 26px; }
+  .field .help { color: var(--muted); font-size: 13px; }
+  .field input[type=text], .field input[type=password], .field input[type=number], .field input[type=time], .field input[type=url], .field textarea { width: 100%; padding: 10px 12px; border: 1.5px solid var(--border); border-radius: 10px; background: #fff; }
+  .field input:focus, .field textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .field textarea { min-height: 110px; resize: vertical; font-size: 13.5px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  .field .inline { display: flex; align-items: center; gap: 8px; }
+  .field .inline input { flex: 1; min-width: 0; }
+  .field .inline input[type=number] { flex: 0 1 150px; }
+  .field .inline input[type=time] { flex: 0 1 170px; }
+  .field .unit { color: var(--muted); white-space: nowrap; }
+  .field .pw { position: relative; }
+  .field .pw input { padding-right: 44px; }
+  .field .pw .eye { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); border: 0; background: none; color: var(--muted); padding: 6px; border-radius: 8px; }
+  .field .pw .eye:hover { background: #eef2f7; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; }
+  @media (max-width: 640px) { .two { grid-template-columns: 1fr; } }
+  .days { display: flex; gap: 6px; flex-wrap: wrap; }
+  .days label { padding: 8px 12px; border-radius: 10px; border: 1.5px solid var(--border); cursor: pointer; font-weight: 600; user-select: none; }
+  .days label.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .days input { position: absolute; opacity: 0; pointer-events: none; }
+  .radio { display: grid; gap: 8px; }
+  .radio label { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1.5px solid var(--border); border-radius: 10px; cursor: pointer; font-weight: 500; }
+  .radio label.on { border-color: var(--accent); background: var(--accent-soft); }
+  .radio input { margin-top: 4px; accent-color: var(--accent); }
+  .card.dev { border-style: dashed; }
+  .savebar { position: fixed; left: 0; right: 0; bottom: 0; background: #fff; border-top: 1px solid var(--border); box-shadow: 0 -6px 20px rgba(16,24,40,.08); padding: 12px 16px; z-index: 30; }
+  .savebar .in { max-width: 1120px; margin: 0 auto; display: flex; gap: 10px; align-items: center; justify-content: center; flex-wrap: wrap; }
+  .chatlist { display: grid; gap: 6px; margin-top: 10px; }
+  .chatlist .c { display: flex; justify-content: space-between; gap: 10px; align-items: center; padding: 8px 10px; background: #f7f9fc; border-radius: 10px; font-size: 14px; flex-wrap: wrap; }
+
+  /* ---------- журнал ---------- */
+  .filters { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .filters .btn.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .log { display: grid; gap: 4px; margin-top: 12px; }
+  .log .e { display: grid; grid-template-columns: 62px 12px 128px minmax(0, 1fr); gap: 8px; align-items: start; padding: 6px 8px; border-radius: 8px; font-size: 13.5px; }
+  .log .e:hover { background: #f7f9fc; }
+  .log .e .ts { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .log .e .lv { width: 10px; height: 10px; border-radius: 50%; margin-top: 6px; background: #94a3b8; }
+  .log .e.ok .lv { background: var(--ok); } .log .e.warn .lv { background: var(--warn); } .log .e.error .lv { background: var(--err); }
+  .log .e.error .msg { color: var(--err); font-weight: 600; }
+  .log .e .step { color: var(--muted); font-size: 12.5px; background: #eef2f7; border-radius: 6px; padding: 1px 6px; justify-self: start; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .log .e .msg { word-break: break-word; }
+  .log .e details { grid-column: 1 / -1; }
+  .log .e summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+  @media (max-width: 640px) { .log .e { grid-template-columns: 56px 10px 1fr; } .log .e .step { grid-column: 3; justify-self: start; } .log .e .msg { grid-column: 3; } }
+
+  /* ---------- история ---------- */
+  .tbl-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: 13px; background: #f7f9fc; }
+  tr.run { cursor: pointer; } tr.run:hover { background: #f7f9fc; }
+  tr.detail td { background: #fbfcfe; }
+  .tag { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12.5px; font-weight: 600; }
+  .tag.ok { background: var(--ok-soft); color: #166534; } .tag.error { background: var(--err-soft); color: var(--err); }
+  .tag.aborted, .tag.cancelled { background: var(--warn-soft); color: var(--warn); } .tag.running { background: var(--accent-soft); color: var(--accent); }
+  .tag.trigger { background: #eef2f7; color: var(--muted); }
+  th.num, td.num { text-align: center; font-variant-numeric: tabular-nums; }
+  td.num { white-space: nowrap; }
+  .runs td:first-child { white-space: nowrap; }
+  .runs td:last-child:empty::before { content: "—"; color: var(--muted); }
+  .scroll-hint { display: none; color: var(--muted); font-size: 12.5px; margin-top: 8px; text-align: center; }
+  .tbl-wrap.scrollable + .scroll-hint { display: block; }
+  @media (max-width: 640px) {
+    .runs thead { display: none; }
+    .runs tbody { display: block; }
+    .runs tr.run { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 10px; padding: 10px 2px; border-bottom: 1px solid var(--border); }
+    .runs tr.run:hover { background: none; }
+    .runs tr.run td { display: block; border: 0; padding: 0; }
+    .runs tr.run td.col-trigger { display: none; }
+    .runs td:nth-child(3) { grid-column: 2; grid-row: 1; justify-self: end; }
+    .runs td:nth-child(5) { grid-column: 2; justify-self: end; }
+    .runs td.num { text-align: left; }
+    .runs td.num::before { content: attr(data-label) " "; color: var(--muted); }
+    .runs td:last-child { grid-column: 1 / -1; }
+    .runs td:last-child:empty { display: none; }
+    .runs tr.detail { display: block; border-bottom: 1px solid var(--border); }
+    .runs tr.detail td { display: block; padding: 8px 2px; }
+  }
+
+  /* ---------- прочее ---------- */
+  .toasts { position: fixed; right: 16px; bottom: 16px; display: grid; gap: 8px; z-index: 50; max-width: min(92vw, 420px); }
+  .toast { background: #0f172a; color: #fff; padding: 11px 14px; border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,.25); font-size: 14px; animation: fade .2s; }
+  .toast.err { background: var(--err); } .toast.ok { background: var(--ok); }
+  @keyframes fade { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+  .overlay { position: fixed; inset: 0; background: rgba(15,23,42,.55); display: grid; place-items: center; z-index: 60; padding: 16px; }
+  .overlay .box { background: #fff; border-radius: 16px; padding: 24px; width: min(100%, 380px); }
+  .overlay .box input { width: 100%; padding: 12px; border: 1.5px solid var(--border); border-radius: 10px; margin: 12px 0; }
+  .shot { width: 100%; height: auto; border-radius: 10px; border: 1px solid var(--border); display: block; }
+  .empty { color: var(--muted); text-align: center; padding: 18px; }
+  .slots .empty { padding: 14px; }
+  .dev-tools { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+  .dev-tools .btn.danger { margin-left: auto; }
+
+  /* ---------- телефон ---------- */
+  @media (max-width: 640px) {
+    .topbar { position: static; }
+    .tabs { position: sticky; top: 0; z-index: 20; background: rgba(255,255,255,.96); backdrop-filter: blur(8px); }
+    html { scroll-padding-top: 52px; } .card, h3 { scroll-margin-top: 60px; }
+    .topbar-in { padding: 8px 10px; gap: 8px 12px; }
+    .brand { min-width: 0; gap: 10px; }
+    .brand .sub { display: none; }
+    .brand h1 { font-size: 16px; }
+    .pill { padding: 5px 10px; font-size: 12.5px; }
+    .tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; padding: 0 8px; }
+    .tabs button { padding: 11px 2px; font-size: 14px; text-align: center; }
+    .tabs .badge { margin-left: 3px; padding: 1px 5px; }
+    main { padding: 14px 10px 90px; }
+    .card { padding: 14px; border-radius: 14px; }
+    .savebar .in span { width: 100%; text-align: center; }
+  }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-in">
+    <div class="brand">
+      <div class="logo">📅</div>
+      <div>
+        <h1>Бот записи Просебя</h1>
+        <p class="sub">Сам заходит на сайт, проверяет свободные окошки и присылает их в Telegram</p>
+      </div>
+    </div>
+    <div class="topbar-right">
+      <span id="statePill" class="pill">Подключение…</span>
+      <label class="switch small" title="Показать служебную информацию и расширенные настройки">
+        <input type="checkbox" id="devToggle">
+        <span class="track"></span>
+        <span>Для разработчика</span>
+      </label>
+    </div>
+  </div>
+  <nav class="tabs" id="tabs">
+    <button data-tab="status" class="active">Статус</button>
+    <button data-tab="settings">Настройки</button>
+    <button data-tab="journal">Журнал</button>
+    <button data-tab="history">История</button>
+  </nav>
+</header>
+
+<main>
+  <!-- ================= СТАТУС ================= -->
+  <section id="tab-status">
+    <div id="setupBanner"></div>
+
+    <div class="grid grid-2">
+      <div class="card">
+        <div class="state-line">
+          <div class="state-ico" id="stateIco">🤖</div>
+          <div>
+            <div class="state-title" id="stateTitle">Загрузка…</div>
+            <div class="state-sub" id="stateSub"></div>
+          </div>
+        </div>
+        <ul class="steps" id="steps"></ul>
+        <div class="controls">
+          <label class="switch">
+            <input type="checkbox" id="enabledSwitch">
+            <span class="track"></span>
+            <span id="enabledLabel">Бот выключен</span>
+          </label>
+          <button class="btn primary" id="runNowBtn">▶ Проверить сейчас</button>
+          <button class="btn danger" id="stopBtn" hidden>■ Остановить</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><div class="ico">📊</div><h2>Сводка</h2></div>
+        <div class="kv" id="summary"></div>
+        <div class="stats" id="stats" style="margin-top:14px"></div>
+      </div>
+    </div>
+
+    <div class="card accent auth-box" id="authBox" hidden></div>
+
+    <div class="card">
+      <div class="card-head">
+        <div class="ico">🗓</div><h2>Окошки из последней проверки</h2>
+        <div class="spacer"></div><span class="muted small" id="slotsWhen"></span>
+      </div>
+      <div id="slotsList" class="slots"></div>
+    </div>
+
+    <div class="card dev" id="devPanel" hidden>
+      <div class="card-head"><div class="ico">🛠</div><h2>Служебная информация</h2></div>
+      <div class="grid grid-2">
+        <div>
+          <h3 class="small">Последний скриншот браузера</h3>
+          <p class="muted small">Делается на каждом ключевом шаге и при ошибке.</p>
+          <img class="shot" id="shotImg" alt="Скриншот" hidden>
+          <div class="empty small" id="shotEmpty">Скриншотов пока нет</div>
+          <div class="dev-tools">
+            <button class="btn sm" id="shotNowBtn">📷 Скриншот сейчас</button>
+            <a class="btn sm" id="shotOpen" href="#" target="_blank" hidden>Открыть в новой вкладке</a>
+          </div>
+          <h3 class="small" style="margin-top:16px">Обслуживание</h3>
+          <div class="dev-tools">
+            <button class="btn sm" id="clearLogBtn">Очистить журнал</button>
+            <button class="btn sm" id="clearSentBtn">Забыть отправленные окошки</button>
+            <button class="btn sm danger" id="resetSessionBtn">Выйти с сайта (сбросить сессию)</button>
+          </div>
+          <p class="muted small" style="margin-top:10px">Отправленных окошек в памяти: <b id="sentCount">0</b></p>
+        </div>
+        <div>
+          <h3 class="small">Состояние API (обновляется каждую секунду)</h3>
+          <pre id="rawJson">{}</pre>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= НАСТРОЙКИ ================= -->
+  <section id="tab-settings" hidden>
+    <div id="settingsCards"></div>
+    <div class="card dev" id="maintCard" hidden>
+      <div class="card-head"><div class="ico">🧹</div><h2>Обслуживание</h2></div>
+      <div class="dev-tools">
+        <button class="btn sm" id="clearLogBtn2">Очистить журнал</button>
+        <button class="btn sm" id="clearSentBtn2">Забыть отправленные окошки</button>
+        <button class="btn sm danger" id="resetSessionBtn2">Выйти с сайта (сбросить сессию)</button>
+      </div>
+      <p class="muted small" style="margin-top:10px">Сброс сессии удаляет профиль браузера: при следующей проверке бот снова попросит телефон и код из СМС. «Забыть отправленные» позволяет заново получить сообщения по окошкам, которые уже приходили.</p>
+    </div>
+  </section>
+
+  <!-- ================= ЖУРНАЛ ================= -->
+  <section id="tab-journal" hidden>
+    <div class="card">
+      <div class="card-head">
+        <div class="ico">📜</div><h2>Действия бота</h2>
+        <div class="spacer"></div>
+        <div class="filters">
+          <button class="btn sm on" data-filter="all">Все</button>
+          <button class="btn sm" data-filter="problems">Только проблемы</button>
+          <button class="btn sm" id="dlLogBtn" hidden>⬇ Скачать</button>
+        </div>
+      </div>
+      <div class="log" id="logList"></div>
+    </div>
+  </section>
+
+  <!-- ================= ИСТОРИЯ ================= -->
+  <section id="tab-history" hidden>
+    <div class="card">
+      <div class="card-head"><div class="ico">🕘</div><h2>История проверок</h2><div class="spacer"></div>
+        <button class="btn sm" id="refreshRuns">↻ Обновить</button></div>
+      <div class="tbl-wrap" id="runsWrap">
+        <table class="runs">
+          <thead><tr><th>Время</th><th class="col-trigger">Запуск</th><th>Результат</th><th class="num">Окошек</th><th class="num">Сообщений</th><th>Подробности</th></tr></thead>
+          <tbody id="runsBody"></tbody>
+        </table>
+      </div>
+      <div class="scroll-hint">Таблицу можно прокручивать вбок →</div>
+    </div>
+  </section>
+</main>
+
+<div class="savebar" id="savebar" hidden>
+  <div class="in">
+    <span>Есть несохранённые изменения</span>
+    <button class="btn primary" id="saveBtn">💾 Сохранить</button>
+    <button class="btn" id="revertBtn">Отменить</button>
+  </div>
+</div>
+
+<div class="toasts" id="toasts"></div>
+
+<div class="overlay" id="loginOverlay" hidden>
+  <form class="box" id="loginForm">
+    <h2>Вход в панель</h2>
+    <p class="muted small">Панель защищена паролем (PANEL_PASSWORD).</p>
+    <input type="password" id="loginPassword" placeholder="Пароль" autocomplete="current-password">
+    <button class="btn primary" type="submit" style="width:100%">Войти</button>
+    <p class="err small" id="loginErr" style="color:var(--err); margin-top:8px" hidden></p>
+  </form>
+</div>
+
+<script>
+(() => {
+  'use strict';
+  const $ = (s, root = document) => root.querySelector(s);
+  const $$ = (s, root = document) => [...root.querySelectorAll(s)];
+  const DAY_NAMES = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
+  const STEP_ICONS = { pending: '○', active: '●', done: '✓', failed: '✕', skipped: '–', cancelled: '■' };
+
+  const S = {
+    dev: localStorage.getItem('pb_dev') === '1',
+    tab: 'status',
+    status: null,
+    settings: null,
+    defaults: null,
+    dirty: false,
+    lastEventId: 0,
+    logs: [],
+    logFilter: 'all',
+    runs: [],
+    expandedRun: null,
+    sentCount: 0,
+    online: true,
+  };
+
+  // ---------- утилиты ----------
+  const tz = () => (S.status && S.status.tz) || 'Europe/Moscow';
+  const fmt = (ts, opts) => ts ? new Intl.DateTimeFormat('ru-RU', { timeZone: tz(), ...opts }).format(new Date(ts * 1000)) : '—';
+  const fmtTime = ts => fmt(ts, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const fmtDT = ts => fmt(ts, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  function relTime(ts) {
+    if (!ts) return '—';
+    const diff = ts - Date.now() / 1000;
+    const abs = Math.abs(diff);
+    if (abs < 60) return diff >= 0 ? 'через несколько секунд' : 'только что';
+    if (abs < 3600) return diff >= 0 ? `через ${Math.round(abs / 60)} мин` : `${Math.round(abs / 60)} мин назад`;
+    if (abs < 86400) return diff >= 0 ? `через ${Math.floor(abs / 3600)} ч ${Math.round((abs % 3600) / 60)} мин` : `${Math.floor(abs / 3600)} ч назад`;
+    return fmt(ts, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  }
+  function toast(msg, kind = '') {
+    const el = document.createElement('div');
+    el.className = 'toast ' + kind; el.textContent = msg;
+    $('#toasts').appendChild(el);
+    setTimeout(() => el.remove(), 4500);
+  }
+  async function api(path, opts = {}) {
+    const r = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...opts });
+    if (r.status === 401) { showLogin(); throw new Error('Требуется вход'); }
+    let data = {};
+    try { data = await r.json(); } catch (e) { /* пустой ответ */ }
+    if (!r.ok) throw new Error(data.detail || data.error || `Ошибка ${r.status}`);
+    return data;
+  }
+  const post = (path, body) => api(path, { method: 'POST', body: body ? JSON.stringify(body) : '{}' });
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  function confirmAction(text) { return window.confirm(text); }
+
+  // ---------- вход ----------
+  function showLogin() { $('#loginOverlay').hidden = false; }
+  function hideLogin() { $('#loginOverlay').hidden = true; }
+  $('#loginForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    try {
+      const r = await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: $('#loginPassword').value }) });
+      if (!r.ok) { $('#loginErr').hidden = false; $('#loginErr').textContent = 'Неверный пароль'; return; }
+      $('#loginErr').hidden = true; hideLogin();
+    } catch (err) { toast('Нет связи с панелью', 'err'); }
+  });
+
+  // ---------- вкладки ----------
+  function showTab(name) {
+    S.tab = name;
+    $$('#tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
+    ['status', 'settings', 'journal', 'history'].forEach(t => { $('#tab-' + t).hidden = t !== name; });
+    if (name === 'settings' && !S.settings) loadSettings().then(renderSettings);
+    if (name === 'history') loadRuns();
+    if (name === 'journal') { if (!S.logs.length) loadLogs(); renderLogs(); }
+    if (name === 'status') renderStatus();
+    window.scrollTo({ top: 0 });
+  }
+  $('#tabs').addEventListener('click', e => { const b = e.target.closest('button[data-tab]'); if (b) showTab(b.dataset.tab); });
+  location.hash.replace('#', '') && ['status', 'settings', 'journal', 'history'].includes(location.hash.slice(1)) && showTab(location.hash.slice(1));
+
+  // ---------- режим разработчика ----------
+  function applyDev() {
+    $('#devToggle').checked = S.dev;
+    $('#devPanel').hidden = !S.dev;
+    $('#maintCard').hidden = !S.dev || !S.settings;
+    $('#dlLogBtn').hidden = !S.dev;
+    renderLogs(); renderStatus();
+    if (S.settings) renderSettings();
+  }
+  $('#devToggle').addEventListener('change', () => {
+    S.dev = $('#devToggle').checked;
+    localStorage.setItem('pb_dev', S.dev ? '1' : '0');
+    applyDev();
+  });
+
+  // ---------- статус ----------
+  const STATE_META = {
+    off: ['⏸', 'Бот выключен', '', 'Включите бота — он начнёт проверять окошки по расписанию. Разовую проверку можно запустить кнопкой «Проверить сейчас».'],
+    idle: ['⏳', 'Ожидание следующей проверки', 'idle'],
+    running: ['🔍', 'Идёт проверка', 'running'],
+    need_phone: ['📱', 'Нужен номер телефона', 'need'],
+    need_code: ['🔐', 'Нужен код из СМС', 'need'],
+  };
+  function renderStatus() {
+    const st = S.status;
+    if (!st) return;
+    const pill = $('#statePill');
+    if (!S.online) { pill.className = 'pill offline'; pill.textContent = 'Нет связи с панелью'; }
+    else {
+      const [ico, , cls] = STATE_META[st.state] || ['❔', st.state_text, ''];
+      pill.className = 'pill ' + cls;
+      pill.textContent = st.state_text;
+    }
+    const [ico, title, , offSub] = STATE_META[st.state] || ['❔', st.state_text, '', ''];
+    $('#stateIco').textContent = ico;
+    $('#stateTitle').textContent = title;
+
+    let sub = '';
+    const manualNote = st.enabled ? '' : ' Это разовая проверка: бот по расписанию выключен.';
+    if (st.state === 'off') sub = offSub;
+    else if (st.state === 'running') sub = (st.step ? `Шаг: ${st.step}` : 'Запуск…') + manualNote;
+    else if (st.state === 'need_phone') sub = 'Бот не авторизован на сайте. Введите номер — на него придёт код из СМС.' + manualNote;
+    else if (st.state === 'need_code') sub = `Код отправлен на ${st.auth.phone_masked}. Введите 4 цифры.` + manualNote;
+    else if (st.state === 'idle') {
+      if (!st.in_schedule) sub = `Сейчас вне расписания. Следующая проверка: ${relTime(st.next_run_at)}.`;
+      else sub = `Следующая проверка: ${relTime(st.next_run_at)}.`;
+    }
+    $('#stateSub').textContent = sub;
+
+    // шаги
+    const ul = $('#steps');
+    ul.innerHTML = (st.steps || []).map(s => `<li class="${s.status}"><span class="dot">${STEP_ICONS[s.status] || '○'}</span><span>${esc(s.name)}</span>${s.ts && s.status !== 'active' ? `<span class="t">${fmtTime(s.ts)}</span>` : (s.status === 'active' ? '<span class="t">выполняется…</span>' : '')}</li>`).join('');
+
+    $('#enabledSwitch').checked = st.enabled;
+    $('#enabledSwitch').disabled = false;
+    $('#enabledLabel').textContent = st.enabled ? 'Бот включён' : 'Бот выключен';
+    $('#runNowBtn').disabled = st.running;
+    $('#stopBtn').hidden = !st.running;
+
+    // сводка
+    const last = st.last_run;
+    const lastStatus = { ok: ['Успешно', 'ok'], error: ['Ошибка', 'err'], aborted: ['Прервана', 'warn'], cancelled: ['Остановлена', 'warn'], running: ['Выполняется', 'warn'] }[last?.status] || ['Ещё не было', ''];
+    const tg = st.telegram;
+    $('#summary').innerHTML = `
+      <div class="item"><span class="k">Последняя проверка</span><span class="v">${last ? fmtDT(last.started) : '—'}<br><span class="v ${lastStatus[1]} small">${lastStatus[0]}</span></span></div>
+      <div class="item"><span class="k">Следующая проверка</span><span class="v">${st.enabled && st.next_run_at ? relTime(st.next_run_at) : (st.enabled ? '—' : 'бот выключен')}</span></div>
+      <div class="item"><span class="k">Расписание</span><span class="v small">каждые ${st.interval_min} мин<br>${esc(st.schedule_text)}</span></div>
+      <div class="item"><span class="k">Telegram</span><span class="v ${tg.configured ? 'ok' : 'warn'}">${tg.configured ? (tg.bot_username ? '@' + esc(tg.bot_username) : 'настроен') : 'не настроен'}</span></div>
+      <div class="item"><span class="k">Телефон для входа</span><span class="v">${st.auth.phone_set ? esc(st.auth.phone_masked) : '<span class="warn">не указан</span>'}</span></div>`;
+    const s = st.stats;
+    $('#stats').innerHTML = `
+      <div class="stat"><div class="n">${s.runs}</div><div class="l">проверок всего</div></div>
+      <div class="stat"><div class="n" style="color:${s.errors ? 'var(--err)' : 'inherit'}">${s.errors}</div><div class="l">с ошибкой</div></div>
+      <div class="stat"><div class="n">${s.slots_found}</div><div class="l">окошек найдено</div></div>
+      <div class="stat"><div class="n">${s.messages_sent}</div><div class="l">сообщений отправлено</div></div>`;
+
+    // баннеры
+    const banners = [];
+    if (!tg.configured) banners.push(['⚠️', 'Бот ещё не привязан к Telegram: укажите токен бота и ID получателя, иначе окошки будет негде отправлять.', 'settings', 'Настроить']);
+    if (!st.auth.phone_set && st.state !== 'need_phone') banners.push(['ℹ️', 'Телефон для входа не указан — бот спросит его при первой проверке. Можно указать заранее.', 'settings', 'Указать']);
+    if (st.enabled && !st.in_schedule && st.state === 'idle') banners.push(['🌙', `Сейчас вне расписания (${esc(st.schedule_text)}). Следующая проверка ${relTime(st.next_run_at)}.`, null]);
+    if (st.telegram && st.telegram.error && st.telegram.error !== 'not_configured') banners.push(['✈️', `Telegram: ${esc(st.telegram.error)}`, 'settings', 'Проверить']);
+    $('#setupBanner').innerHTML = banners.map(([i, t, tab, b]) => `<div class="banner${i === 'ℹ️' ? ' info' : ''}"><div class="ico">${i}</div><div class="txt">${t}</div>${tab ? `<button class="btn sm" data-goto="${tab}">${b}</button>` : ''}</div>`).join('');
+
+    // запрос телефона / кода
+    renderAuth(st);
+
+    // окошки
+    renderSlots(st.last_slots, last ? last.started : null);
+
+    // dev
+    if (S.dev) {
+      const shot = st.screenshot;
+      if (shot) {
+        $('#shotImg').src = `/api/screenshots/${encodeURIComponent(shot.name)}?t=${shot.ts}`;
+        $('#shotImg').hidden = false; $('#shotEmpty').hidden = true;
+        $('#shotOpen').href = `/api/screenshots/${encodeURIComponent(shot.name)}`; $('#shotOpen').hidden = false;
+      } else { $('#shotImg').hidden = true; $('#shotEmpty').hidden = false; $('#shotOpen').hidden = true; }
+      const { logs, ...rest } = st;
+      $('#rawJson').textContent = JSON.stringify(rest, null, 2);
+      $('#sentCount').textContent = S.sentCount;
+    }
+  }
+
+  function renderAuth(st) {
+    const box = $('#authBox');
+    if (!st.auth.need_phone && !st.auth.need_code) { box.hidden = true; box.innerHTML = ''; return; }
+    box.hidden = false;
+    if (st.auth.need_phone) {
+      box.innerHTML = `
+        <div class="card-head"><div class="ico">📱</div><h2>Боту нужен номер телефона</h2></div>
+        <p>Бот открыл сайт и не нашёл сохранённый вход. Введите номер в формате 10 цифр (например, <code>909 239-02-49</code>) — бот введёт его на сайте и запросит код из СМС.</p>
+        <form id="phoneForm"><input type="tel" id="phoneInput" placeholder="909 239-02-49" autocomplete="tel" inputmode="numeric" required><button class="btn ok" type="submit">Отправить номер</button></form>
+        <p class="timer">Бот ждёт ещё <span id="authTimer"></span>, затем проверка будет отменена и повторится по расписанию.</p>`;
+      $('#phoneForm').addEventListener('submit', async e => {
+        e.preventDefault();
+        try { await post('/api/auth/phone', { phone: $('#phoneInput').value }); toast('Номер принят, бот продолжает', 'ok'); }
+        catch (err) { toast(err.message, 'err'); }
+      });
+    } else {
+      const err = st.auth.code_error ? `<p class="err">⚠️ ${esc(st.auth.code_error)} — попытка ${st.auth.code_attempt} из ${st.auth.max_code_attempts}</p>` : '';
+      box.innerHTML = `
+        <div class="card-head"><div class="ico">🔐</div><h2>Введите код из СМС</h2></div>
+        <p>СМС отправлена на <b>${esc(st.auth.phone_masked)}</b>. Введите 4 цифры — бот впишет их на сайте, форма отправится сама.</p>
+        ${err}
+        <form id="codeForm"><input type="text" id="codeInput" class="code" placeholder="••••" maxlength="4" inputmode="numeric" autocomplete="one-time-code" pattern="\\d{4}" required><button class="btn ok" type="submit">Отправить код</button></form>
+        <p class="timer">Бот ждёт код ещё <span id="authTimer"></span></p>
+        <div class="row" style="margin-top:10px">
+          <button class="btn sm" id="resendBtn">Код не пришёл — запросить заново</button>
+          <button class="btn sm danger" id="cancelAuthBtn">Отменить проверку</button>
+        </div>`;
+      $('#codeForm').addEventListener('submit', async e => {
+        e.preventDefault();
+        try { await post('/api/auth/code', { code: $('#codeInput').value }); toast('Код принят', 'ok'); $('#codeInput').value = ''; }
+        catch (err) { toast(err.message, 'err'); }
+      });
+      $('#resendBtn').addEventListener('click', async () => { try { await post('/api/bot/restart'); toast('Проверка перезапущена — будет запрошен новый код'); } catch (err) { toast(err.message, 'err'); } });
+      $('#cancelAuthBtn').addEventListener('click', async () => { try { await post('/api/bot/stop'); toast('Проверка отменена'); } catch (err) { toast(err.message, 'err'); } });
+    }
+    const inp = $('#phoneInput') || $('#codeInput');
+    if (inp && document.activeElement !== inp) { try { inp.focus({ preventScroll: true }); } catch (e) { /* ignore */ } }
+    tickAuthTimer();
+  }
+  function tickAuthTimer() {
+    const el = $('#authTimer');
+    if (!el || !S.status || !S.status.auth) return;
+    const left = (S.status.auth.deadline || 0) - Date.now() / 1000;
+    el.textContent = left > 0 ? `${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')}` : '—';
+  }
+  setInterval(tickAuthTimer, 1000);
+
+  function renderSlots(slots, started) {
+    $('#slotsWhen').textContent = started ? `проверка ${fmtDT(started)}` : '';
+    const box = $('#slotsList');
+    if (!slots || !slots.length) { box.innerHTML = '<div class="empty">Свободных окошек не найдено</div>'; return; }
+    const byDate = new Map();
+    slots.forEach(s => { const k = `${s.date}|${s.iso || ''}`; if (!byDate.has(k)) byDate.set(k, { date: s.date, rel: s.rel, weekday: s.weekday, items: [] }); byDate.get(k).items.push(s); });
+    box.innerHTML = [...byDate.values()].map(d => `
+      <div class="slot-day">
+        <h4>${esc(d.date)}${d.weekday ? ` <span class="muted">· ${esc(d.weekday)}</span>` : ''}${d.rel ? ` <span class="rel">— ${esc(d.rel)}</span>` : ''}</h4>
+        <div class="chips">${d.items.map(s => `<span class="chip">🕘 ${esc(s.time)}${s.group ? ` <span class="g">${esc(s.group)}</span>` : ''}</span>`).join('')}</div>
+      </div>`).join('');
+  }
+
+  // ---------- управление ----------
+  $('#enabledSwitch').addEventListener('change', async e => {
+    try { await post(e.target.checked ? '/api/bot/enable' : '/api/bot/disable'); toast(e.target.checked ? 'Бот включён' : 'Бот выключен'); }
+    catch (err) { toast(err.message, 'err'); e.target.checked = !e.target.checked; }
+  });
+  $('#runNowBtn').addEventListener('click', async () => { try { await post('/api/bot/run'); toast('Проверка запущена', 'ok'); } catch (err) { toast(err.message, 'err'); } });
+  $('#stopBtn').addEventListener('click', async () => { try { await post('/api/bot/stop'); toast('Проверка остановлена'); } catch (err) { toast(err.message, 'err'); } });
+  document.addEventListener('click', e => { const b = e.target.closest('[data-goto]'); if (b) showTab(b.dataset.goto); });
+
+  // ---------- настройки ----------
+  const CARDS = [
+    { id: 'tg', icon: '✈️', title: 'Telegram', desc: 'Куда присылать окошки и служебные сообщения. Сначала создайте бота у @BotFather (/newbot), затем отправьте боту любое сообщение — так он увидит ваш чат.', fields: [
+      { k: 'tg_token', label: 'Токен бота', type: 'password', ph: '123456789:AAE…', help: 'Строка вида 123456789:AAE… из сообщения @BotFather' },
+      { k: 'tg_chat_id', label: 'ID получателя', ph: '123456789', help: 'Числовой ID вашего чата. Нажмите «Найти ID» — покажем последние чаты, писавшие боту.' },
+      { k: 'tg_topic_id', label: 'ID темы в группе (необязательно)', help: 'Нужно только если окошки должны приходить в отдельную тему группы-форума' },
+    ], actions: [['tgMe', 'Проверить бота'], ['tgTest', 'Отправить тест'], ['tgChats', 'Найти ID']] },
+    { id: 'links', icon: '🔗', title: 'Ссылки', desc: 'По каким адресам ходит бот.', fields: [
+      { k: 'sign_in_url', label: 'Страница входа' },
+      { k: 'after_login_url', label: 'Адрес после входа', help: 'Если с страницы входа перекинуло сюда — считается, что авторизация уже пройдена' },
+      { k: 'specialist_url', label: 'Страница специалиста', help: 'Здесь бот проверяет свободные окошки' },
+      { k: 'panel_url', label: 'Адрес этой панели (необязательно)', ph: 'http://192.168.1.10:9090', help: 'Бот будет присылать ссылку на панель в Telegram, когда нужен телефон или код' },
+    ] },
+    { id: 'phone', icon: '📱', title: 'Телефон для входа', fields: [
+      { k: 'phone', label: 'Номер телефона', ph: '+7 (___) ___-__-__', help: 'Бот введёт его на сайте при первом входе и попросит у вас код из СМС. Если пусто — бот спросит номер, когда понадобится.' },
+    ] },
+    { id: 'schedule', icon: '⏰', title: 'Расписание', desc: 'Как часто бот заходит на сайт и проверяет окошки.', fields: [
+      { k: 'interval_min', label: 'Проверять каждые', type: 'number', unit: 'мин', min: 1, wide: true },
+      { k: 'time_from', label: 'Время суток: с', type: 'time', half: true },
+      { k: 'time_to', label: 'по', type: 'time', half: true },
+      { k: 'work_days', label: 'Дни недели', type: 'days', wide: true },
+      { k: 'run_on_start', label: 'Проверять сразу при включении бота и запуске контейнера', type: 'checkbox', wide: true },
+    ] },
+    { id: 'notify', icon: '🔔', title: 'Уведомления', desc: 'Что и как бот пишет в Telegram, когда находит окошки.', fields: [
+      { k: 'notify_mode', label: 'Как присылать найденные окошки', type: 'radio', options: [['per_slot', 'По сообщению на каждое окошко'], ['grouped', 'Одним сообщением со списком']], wide: true },
+      { k: 'dedupe_slots', label: 'Не повторять уже отправленные окошки', type: 'checkbox', help: 'Каждое окошко (дата и время) приходит только один раз, пока не изменится', wide: true },
+      { k: 'notify_empty', label: 'Сообщать, когда свободных окошек нет', type: 'checkbox', wide: true },
+      { k: 'notify_errors', label: 'Сообщать об ошибках', type: 'checkbox', help: 'Например, если сайт недоступен или бот не смог войти. Не чаще раза в час.', wide: true },
+      { k: 'msg_template', label: 'Шаблон сообщения об окошке', type: 'textarea', wide: true, help: 'Поля: {date} — дата, {weekday} — день недели, {rel} — « — Завтра» если есть, {time} — время, {group} — Утро/День/Вечер, {url} — ссылка на специалиста. Можно HTML: <code>&lt;b&gt;</code>, <code>&lt;i&gt;</code>, <code>&lt;a href="…"&gt;</code>.' },
+      { k: 'msg_template_grouped', label: 'Шаблон общего сообщения (режим «Одним сообщением»)', type: 'textarea', wide: true, help: 'Поля: {count} — сколько окошек, {list} — готовый список строк, {url} — ссылка на специалиста.' },
+    ] },
+    { id: 'dev1', dev: true, icon: '🛠', title: 'Браузер и ожидания', desc: 'Параметры запуска браузера и таймауты. Меняйте, только если понимаете, что делаете.', fields: [
+      { k: 'headless', label: 'Скрытый режим браузера (без окна)', type: 'checkbox', help: 'Снимайте только если контейнер запущен с HEADLESS=false — иначе браузер не запустится', wide: true },
+      { k: 'slow_mo_ms', label: 'Пауза между действиями браузера', type: 'number', unit: 'мс', half: true },
+      { k: 'jitter_sec', label: 'Случайный сдвиг времени проверки ±', type: 'number', unit: 'сек', half: true },
+      { k: 'page_timeout_sec', label: 'Ожидание загрузки страницы', type: 'number', unit: 'сек', half: true },
+      { k: 'max_code_attempts', label: 'Максимум попыток ввода кода', type: 'number', unit: 'шт', half: true },
+      { k: 'code_wait_min', label: 'Сколько ждать код из СМС', type: 'number', unit: 'мин', half: true },
+      { k: 'phone_wait_min', label: 'Сколько ждать номер телефона', type: 'number', unit: 'мин', half: true },
+      { k: 'user_agent', label: 'User-Agent браузера', wide: true },
+      { k: 'tg_api_base', label: 'Адрес Telegram API', help: 'По умолчанию https://api.telegram.org. Меняйте только для отладки через прокси.', wide: true },
+    ] },
+    { id: 'dev2', dev: true, icon: '🧬', title: 'Селекторы страниц', desc: 'Если сайт изменит вёрстку — поправьте селекторы здесь, без пересборки. Проверить их можно по скриншотам в статусе.', fields: [
+      { k: 'sel_auth_form', label: 'Форма входа' }, { k: 'sel_phone_input', label: 'Поле телефона' }, { k: 'sel_submit_button', label: 'Кнопка «Получить код по СМС»' },
+      { k: 'sel_code_input', label: 'Поле кода из СМС' }, { k: 'sel_error_message', label: 'Текст ошибки под полем' },
+      { k: 'sel_appointment_tab', label: 'Блок записи специалиста' }, { k: 'sel_tabs', label: 'Вкладки дат' }, { k: 'sel_skip_tab_label', label: 'Вкладку с этой подписью пропускаем', help: '«Другая дата» открывает календарь — бот её не трогает' },
+      { k: 'sel_date_title', label: 'Заголовок выбранной даты' }, { k: 'sel_empty_state', label: 'Блок «Нет свободных мест»' }, { k: 'sel_slots_grid', label: 'Сетка окошек' },
+      { k: 'sel_slot_group', label: 'Группа (Утро / День / Вечер)' }, { k: 'sel_group_title', label: 'Название группы' }, { k: 'sel_slot_button', label: 'Кнопка времени' },
+    ] },
+    { id: 'dev3', dev: true, icon: '✍️', title: 'Прочие шаблоны', fields: [
+      { k: 'msg_template_empty', label: 'Сообщение «нет окошек»', wide: true },
+      { k: 'msg_template_error', label: 'Сообщение об ошибке', help: 'Поле {error} — текст ошибки.', wide: true },
+    ] },
+  ];
+
+  async function loadSettings() {
+    const d = await api('/api/settings');
+    S.settings = d.settings; S.defaults = d.defaults;
+  }
+  function fieldValue(k) { return S.settings ? S.settings[k] : ''; }
+  function fieldHTML(f) {
+    const v = fieldValue(f.k);
+    const help = f.help ? `<div class="help">${f.help}</div>` : '';
+    const reset = (S.defaults && S.defaults[f.k] !== undefined && f.type !== 'checkbox' && f.type !== 'days' && f.type !== 'radio') ? `<button type="button" class="btn link sm" data-reset="${f.k}" title="Вернуть стандартное значение">сбросить</button>` : '';
+    let input = '';
+    if (f.type === 'checkbox') input = `<label class="switch"><input type="checkbox" data-k="${f.k}" ${v ? 'checked' : ''}><span class="track"></span><span>${esc(f.label)}</span></label>`;
+    else if (f.type === 'days') input = `<div class="days">${DAY_NAMES.map((d, i) => `<label data-day="${i}" class="${v.includes(i) ? 'on' : ''}"><input type="checkbox" data-k="${f.k}" value="${i}" ${v.includes(i) ? 'checked' : ''}>${d}</label>`).join('')}</div>`;
+    else if (f.type === 'radio') input = `<div class="radio">${f.options.map(([val, lab]) => `<label class="${v === val ? 'on' : ''}"><input type="radio" name="r_${f.k}" data-k="${f.k}" value="${val}" ${v === val ? 'checked' : ''}>${esc(lab)}</label>`).join('')}</div>`;
+    else if (f.type === 'textarea') input = `<div class="row" style="justify-content:space-between"><span></span>${reset}</div><textarea data-k="${f.k}">${esc(v)}</textarea>`;
+    else {
+      const type = f.type || 'text';
+      const unit = f.unit ? `<span class="unit">${esc(f.unit)}</span>` : '';
+      const eye = type === 'password' ? `<button type="button" class="eye" data-eye="${f.k}" title="Показать/скрыть">👁</button>` : '';
+      const inner = `<div class="inline"><div class="pw" style="flex:1;display:${eye ? 'block' : 'contents'}"><input type="${type}" data-k="${f.k}" value="${esc(v)}" placeholder="${esc(f.ph || '')}" ${f.min !== undefined ? `min="${f.min}"` : ''} step="1">${eye}</div>${unit}${reset}</div>`;
+      input = inner;
+    }
+    const wide = f.wide ? 'grid-column: 1 / -1;' : '';
+    const head = f.type === 'checkbox' ? '' : `<label>${esc(f.label)}</label>`;
+    return `<div class="field" style="${wide}">${head}${input}${help}</div>`;
+  }
+  function renderSettings() {
+    if (!S.settings) return;
+    const wrap = $('#settingsCards');
+    const draft = S.dirty ? collect() : null;
+    wrap.innerHTML = CARDS.filter(c => !c.dev || S.dev).map(c => `
+      <div class="card${c.dev ? ' dev' : ''}" data-card="${c.id}">
+        <div class="card-head"><div class="ico">${c.icon}</div><h2>${esc(c.title)}</h2>${c.desc ? `<p class="desc">${esc(c.desc)}</p>` : ''}</div>
+        <div class="two" data-fields>${c.fields.map(fieldHTML).join('')}</div>
+        <div class="chatlist" id="tgChatsBox" hidden></div>
+        ${c.actions ? `<div class="row" style="margin-top:6px">${c.actions.map(([id, lab]) => `<button type="button" class="btn sm" data-action="${id}">${esc(lab)}</button>`).join('')}</div>` : ''}
+      </div>`).join('');
+    // поля «с/по» в одну строку
+    $$('.field', wrap).forEach(f => { if (f.querySelector('[data-k="time_from"], [data-k="time_to"]')) f.style.gridColumn = 'auto'; });
+    $('#maintCard').hidden = !S.dev;
+    if (draft) fill(draft);
+    bindSettings();
+  }
+  function bindSettings() {
+    const wrap = $('#settingsCards');
+    wrap.oninput = e => {
+      const k = e.target.dataset.k; if (!k) return;
+      if (e.target.type === 'checkbox' && e.target.closest('.days')) e.target.closest('label').classList.toggle('on', e.target.checked);
+      if (e.target.type === 'radio') $$(`input[name="${e.target.name}"]`).forEach(r => r.closest('label').classList.toggle('on', r.checked));
+      markDirty();
+    };
+    wrap.onclick = e => {
+      const eye = e.target.closest('[data-eye]');
+      if (eye) { const inp = $(`[data-k="${eye.dataset.eye}"]`, wrap); inp.type = inp.type === 'password' ? 'text' : 'password'; return; }
+      const rst = e.target.closest('[data-reset]');
+      if (rst) { const k = rst.dataset.reset; const inp = $(`[data-k="${k}"]`, wrap); if (inp) { inp.value = S.defaults[k] ?? ''; markDirty(); } return; }
+      const act = e.target.closest('[data-action]');
+      if (act) doAction(act.dataset.action);
+    };
+  }
+  function collect() {
+    const out = {};
+    $$('[data-k]', $('#settingsCards')).forEach(el => {
+      const k = el.dataset.k;
+      if (el.type === 'checkbox') { if (el.closest('.days')) { out[k] = out[k] || []; if (el.checked) out[k].push(Number(el.value)); } else out[k] = el.checked; }
+      else if (el.type === 'radio') { if (el.checked) out[k] = el.value; }
+      else if (el.type === 'number') out[k] = Number(el.value);
+      else out[k] = el.value;
+    });
+    return out;
+  }
+  function fill(values) {
+    $$('[data-k]', $('#settingsCards')).forEach(el => {
+      const k = el.dataset.k;
+      if (!(k in values)) return;
+      if (el.type === 'checkbox') { if (el.closest('.days')) { el.checked = (values[k] || []).includes(Number(el.value)); el.closest('label').classList.toggle('on', el.checked); } else el.checked = !!values[k]; }
+      else if (el.type === 'radio') { el.checked = String(values[k]) === el.value; el.closest('label').classList.toggle('on', el.checked); }
+      else el.value = values[k] ?? '';
+    });
+  }
+  function markDirty() { S.dirty = true; $('#savebar').hidden = false; }
+  function unmarkDirty() { S.dirty = false; $('#savebar').hidden = true; }
+  async function save(silent) {
+    try {
+      const d = await api('/api/settings', { method: 'POST', body: JSON.stringify(collect()) });
+      S.settings = d.settings; unmarkDirty();
+      if (!silent) toast('Настройки сохранены', 'ok');
+      return true;
+    } catch (err) { toast(err.message, 'err'); return false; }
+  }
+  $('#saveBtn').addEventListener('click', () => save(false));
+  $('#revertBtn').addEventListener('click', () => { fill(S.settings); unmarkDirty(); });
+  async function doAction(id) {
+    if (S.dirty && !(await save(true))) return;
+    try {
+      if (id === 'tgMe') {
+        const d = await post('/api/telegram/me');
+        if (!d.ok) throw new Error(d.error);
+        toast(`Бот найден: @${d.bot.username} (${d.bot.first_name || ''})`.trim(), 'ok');
+      } else if (id === 'tgTest') {
+        const d = await post('/api/telegram/test');
+        if (!d.ok) throw new Error(d.error || 'неизвестная ошибка');
+        toast('Тестовое сообщение доставлено', 'ok');
+      } else if (id === 'tgChats') {
+        const box = $('#tgChatsBox'); box.hidden = false; box.innerHTML = '<div class="muted small">Запрашиваю…</div>';
+        const d = await api('/api/telegram/chats');
+        const chats = d.chats || [];
+        box.innerHTML = chats.length ? chats.map(c => `<div class="c"><span><b>${esc(c.name)}</b>${c.username ? ` (@${esc(c.username)})` : ''} — <code>${esc(c.chat_id)}</code><br><span class="muted small">${esc(c.type || '')}${c.text ? ` · «${esc(c.text)}»` : ''}</span></span><button class="btn sm" data-use-chat="${esc(c.chat_id)}">Использовать</button></div>`).join('') : '<div class="muted small">Боту ещё никто не писал. Отправьте боту любое сообщение (например, /start) и нажмите «Найти ID» ещё раз.</div>';
+        box.onclick = ev => { const b = ev.target.closest('[data-use-chat]'); if (!b) return; const inp = $('[data-k="tg_chat_id"]'); if (inp) { inp.value = b.dataset.useChat; markDirty(); toast('ID подставлен — не забудьте сохранить'); } };
+      }
+    } catch (err) { toast(err.message, 'err'); }
+  }
+
+  // ---------- журнал ----------
+  function loadLogs() { return api('/api/logs?limit=300').then(d => { S.logs = d.events; if (d.events.length) S.lastEventId = Math.max(S.lastEventId, d.events[d.events.length - 1].id); renderLogs(); }).catch(() => {}); }
+  function appendLogs(events) {
+    if (!events.length) return;
+    const maxKnown = S.logs.length ? S.logs[S.logs.length - 1].id : 0;
+    events.filter(e => e.id > maxKnown).forEach(e => S.logs.push(e));
+    if (S.logs.length > 1500) S.logs.splice(0, S.logs.length - 1500);
+    if (S.tab === 'journal') renderLogs();
+    else { const n = S.logs.filter(e => e.level === 'error').length; const badge = n ? ` <span class="badge">${n}</span>` : ''; const b = $('#tabs button[data-tab="journal"]'); if (b && !b.innerHTML.includes('badge')) b.innerHTML = 'Журнал' + badge; }
+  }
+  function renderLogs() {
+    const list = $('#logList');
+    const f = S.logFilter;
+    const items = S.logs.filter(e => f === 'all' || e.level === 'warn' || e.level === 'error');
+    const last = [...items].reverse();
+    list.innerHTML = last.length ? last.map(e => `
+      <div class="e ${e.level}">
+        <span class="ts">${fmtTime(e.ts)}</span><span class="lv"></span><span class="step">${esc(e.step)}</span><span class="msg">${esc(e.message)}</span>
+        ${S.dev && e.details ? `<details><summary>подробности</summary><pre>${esc(JSON.stringify(e.details, null, 2))}</pre></details>` : ''}
+      </div>`).join('') : '<div class="empty">Записей пока нет</div>';
+  }
+  $('#tab-journal').addEventListener('click', e => {
+    const b = e.target.closest('[data-filter]'); if (!b) return;
+    S.logFilter = b.dataset.filter;
+    $$('.filters [data-filter]').forEach(x => x.classList.toggle('on', x === b));
+    renderLogs();
+  });
+  $('#dlLogBtn').addEventListener('click', () => {
+    const text = S.logs.map(e => `${new Date(e.ts * 1000).toISOString()} [${e.level}] ${e.step}: ${e.message}${e.details ? '\n    ' + JSON.stringify(e.details) : ''}`).join('\n');
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' })); a.download = `journal_${new Date().toISOString().slice(0, 19)}.txt`; a.click();
+  });
+
+  // ---------- история ----------
+  async function loadRuns() {
+    try {
+      const d = await api('/api/runs?limit=50');
+      S.runs = d.runs; renderRuns();
+    } catch (err) { /* панель может быть недоступна */ }
+  }
+  function renderRuns() {
+    const tb = $('#runsBody');
+    if (!S.runs.length) { tb.innerHTML = '<tr><td colspan="6" class="empty">Проверок ещё не было</td></tr>'; return; }
+    const TRIG = { schedule: 'по расписанию', manual: 'вручную', startup: 'при старте' };
+    const ST = { ok: ['Успешно', 'ok'], error: ['Ошибка', 'error'], aborted: ['Прервана', 'aborted'], cancelled: ['Остановлена', 'cancelled'], running: ['Выполняется', 'running'] };
+    tb.innerHTML = S.runs.map(r => {
+      const [lab, cls] = ST[r.status] || [r.status, ''];
+      const detail = S.expandedRun === r.id ? `<tr class="detail"><td colspan="6">${runDetail(r)}</td></tr>` : '';
+      const dur = r.finished ? '+' + Math.max(0, Math.round(r.finished - r.started)) + ' с' : (r.status === 'running' ? 'идёт' : '');
+      return `<tr class="run" data-run="${r.id}"><td>${fmtDT(r.started)}<br><span class="muted small">${dur}</span></td><td class="col-trigger"><span class="tag trigger">${TRIG[r.trigger] || esc(r.trigger)}</span></td><td><span class="tag ${cls}">${lab}</span></td><td class="num" data-label="Окошек:">${r.slots_found}</td><td class="num" data-label="Сообщений:">${r.messages_sent}</td><td class="small">${r.error ? esc(r.error) : ''}</td></tr>${detail}`;
+    }).join('');
+    checkScrollHint();
+  }
+  function checkScrollHint() {
+    const w = $('#runsWrap');
+    if (!w || $('#tab-history').hidden) return;
+    w.classList.toggle('scrollable', w.scrollWidth > w.clientWidth + 1);
+  }
+  window.addEventListener('resize', checkScrollHint);
+  function runDetail(r) {
+    const dates = (r.result && r.result.dates) || [];
+    if (!dates.length) return `<p class="muted small">${esc(r.error || 'Нет данных об окошках.')}</p>`;
+    return dates.map(d => `<p class="small"><b>${esc(d.label)}</b>${d.rel ? ` — ${esc(d.rel)}` : ''} (${esc(d.iso || 'дата не распознана')}, ${esc(d.weekday || '?')}): ${d.slots.length ? d.slots.map(s => `<span class="chip">${esc(s.time)}${s.group ? ` <span class="g">${esc(s.group)}</span>` : ''}</span>`).join(' ') : '<span class="muted">нет окошек</span>'}</p>`).join('') + (r.result.auth_method ? `<p class="muted small">Вход: ${r.result.auth_method === 'session' ? 'по сохранённой сессии' : 'по телефону и коду'}</p>` : '');
+  }
+  $('#runsBody').addEventListener('click', e => {
+    const tr = e.target.closest('tr.run'); if (!tr) return;
+    const id = Number(tr.dataset.run);
+    S.expandedRun = S.expandedRun === id ? null : id; renderRuns();
+  });
+  $('#refreshRuns').addEventListener('click', loadRuns);
+
+  // ---------- обслуживание ----------
+  async function resetSession() {
+    if (!confirmAction('Выйти с сайта? Бот удалит сохранённый вход и при следующей проверке попросит телефон и код заново.')) return;
+    try { await post('/api/session/reset'); toast('Сессия сброшена', 'ok'); } catch (err) { toast(err.message, 'err'); }
+  }
+  async function clearLog() { if (!confirmAction('Очистить журнал действий?')) return; try { await post('/api/logs/clear'); S.logs = []; renderLogs(); toast('Журнал очищен'); } catch (err) { toast(err.message, 'err'); } }
+  async function clearSent() { if (!confirmAction('Забыть список отправленных окошек? Бот сможет прислать их заново.')) return; try { await post('/api/slots_sent/clear'); toast('Список очищен', 'ok'); loadSentCount(); } catch (err) { toast(err.message, 'err'); } }
+  async function loadSentCount() { try { const d = await api('/api/slots_sent'); S.sentCount = (d.items || []).length; } catch (e) { /* ignore */ } }
+  async function shotNow() { try { const d = await post('/api/screenshot'); toast('Скриншот готов', 'ok'); } catch (err) { toast(err.message, 'err'); } }
+  [['resetSessionBtn', resetSession], ['resetSessionBtn2', resetSession], ['clearLogBtn', clearLog], ['clearLogBtn2', clearLog], ['clearSentBtn', clearSent], ['clearSentBtn2', clearSent], ['shotNowBtn', shotNow]].forEach(([id, fn]) => { const el = document.getElementById(id); if (el) el.addEventListener('click', fn); });
+
+  // ---------- опрос ----------
+  async function poll() {
+    try {
+      const d = await api(`/api/status?since=${S.lastEventId}`);
+      S.online = true; S.status = d;
+      if (d.logs && d.logs.length) S.lastEventId = d.logs[d.logs.length - 1].id;
+      hideLogin();
+      appendLogs(d.logs || []);
+      if (S.tab === 'status') renderStatus();
+      else if (S.tab === 'journal') { renderLogs(); }
+      else { renderStatus(); }
+    } catch (err) {
+      if (String(err.message).includes('Требуется вход')) S.online = true; else { S.online = false; const p = $('#statePill'); p.className = 'pill offline'; p.textContent = 'Нет связи с панелью'; }
+    } finally { setTimeout(poll, 1000); }
+  }
+
+  applyDev();
+  loadSettings().then(renderSettings).catch(() => {});
+  loadSentCount(); setInterval(loadSentCount, 30000);
+  poll();
+})();
+</script>
+</body>
+</html>
