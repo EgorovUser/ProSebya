@@ -1,7 +1,6 @@
 services:
   prosebya-bot:
     build: .
-    image: prosebya-bot:latest
     container_name: prosebya-bot
     restart: unless-stopped
     ports:
